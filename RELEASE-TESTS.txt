@@ -66,3 +66,26 @@ journal writes with simulated networking; no production namespace is modified.
 The kernel namespace lab, Qt offscreen smoke test, live OpenVPN, physical
 Fedora desktop shutdown, RPM and Arch native builds must be rerun on this
 exact version. The reported hard freeze is not diagnosed or proven fixed.
+
+v2.5.2 — DCO reliability candidate
+Full local unittest discovery passed 227/227 tests in 129.129 seconds (218 prior
+plus nine transport/teardown tests; the nine were also passed separately). The
+controller tests run the actual Bash controller against mocked networking,
+including TCP/UDP OpenVPN 2.6/2.7 invocation, route pin failure, invalid route
+lookup before and after daemon initialization, unexpected DCO interface,
+launch recheck, slot reuse, and halting stop-all and cleanup-all on daemon stop
+failure. The original nft guard implementation is unchanged.
+New CI lab uses an ephemeral TLS OpenVPN TCP server/client in two isolated
+namespaces with actual encrypted TUN traffic and three shutdown cycles, DCO
+disabled, with forced route conflict and unreachable fallback verification.
+This lab is not an end-to-end controller or Proton/Discord test. It was NOT
+executed locally: namespace creation is prohibited and /dev/net/tun and OpenVPN
+are absent. Hosted CI and actual Fedora runtime remain mandatory before beta.
+The reported lockup is bypassed by disabling DCO, not proven fixed on hardware.
+Python syntax, Bash syntax and workflow YAML parsing passed locally. The
+standalone .run installer was built (33 payload files), extracted and compared
+against the controller and manager sources. The DEB was built and extracted;
+version 2.5.2-1, all architecture, DCO option present and controller Bash syntax
+valid. The Arch source build kit and its source checksum were generated. No
+actual RPM or Arch binary build, package installation, Qt smoke test or live
+network test was performed locally. All hosted jobs must pass for release.

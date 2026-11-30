@@ -7,7 +7,7 @@ root=$PWD
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 mkdir -p "$out"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
-python3 packaging/source-archive.py "$out/SOURCES/openparalink-v2.5.1.tar.gz"
+python3 packaging/source-archive.py "$out/SOURCES/openparalink-v2.5.2.tar.gz"
 rpmbuild -bb --define "_topdir $out" "$root/packaging/openparalink.spec"
 mkdir -p "$root/rpm-dist"
 find "$out/RPMS" -name '*.rpm' -exec cp -t "$root/rpm-dist" {} +

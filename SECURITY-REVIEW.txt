@@ -124,3 +124,15 @@ not prove every eligible process was launched by the GUI. A deliberate process
 that leaves its namespace or delegates work is outside this assurance. The
 reported desktop hard freeze remains unresolved and the change is not a kernel
 or NVIDIA driver fix. Real desktop stress tests and independent audit pending.
+
+2.5.2 transport reliability addendum
+The supplied 2026-11-30 incident logs identify ovpn kernel soft lockups around
+TCP peer teardown; the exact routing state at failure is not known. Use
+userspace TUN unconditionally and pin the server route in a namespace-specific
+policy table. A backup unreachable route prevents fallback to tun0 on loss of
+the primary pin. Verify route and device at startup/launch. The original nft
+chain, IPv6 policy and PID verification remain unchanged. Global stop/cleanup
+ends on a failed slot; other connections are not forcibly cleaned up. Do not
+interpret a partial shutdown as successful. The kernel workaround, actual
+packet behavior and Fedora desktop need separate qualification; this is not
+a security audit or assurance against unrelated kernel bugs.

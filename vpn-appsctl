@@ -69,6 +69,31 @@ fi
 # Serialize mutations across all eight namespaces; the monitor never holds this lock.
 exec 9>/run/vpn-apps-manager.lock
 flock -n 9 || { echo 'Another operation is running'; exit 1; }
+# BEGIN transport route helpers (also exercised verbatim by the namespace lab)
+# Table 203 is private to each manager-owned namespace. Keep the endpoint /32
+# outside OpenVPN's main-table redirect routes, with a terminal unreachable
+# backup. Even if the veth route vanishes, transport cannot recurse into tun0.
+pin_transport_route() {
+ local net=$1 endpoint=$2 gateway=$3
+ # Seed the table so flush is also valid on first use; no live daemon exists.
+ ip -n "$net" -4 route replace unreachable default table 203 || return 1
+ ip -n "$net" -4 route flush table 203 || return 1
+ ip -n "$net" -4 route replace unreachable "$endpoint/32" metric 32760 table 203 || return 1
+ ip -n "$net" -4 route replace "$endpoint/32" via "$gateway" dev vpn-peer metric 10 table 203 || return 1
+ # Only remove our own lookup rule. Reconnecting must not accumulate rules.
+ ip -n "$net" -4 rule del priority 100 lookup 203 2>/dev/null || true
+ ip -n "$net" -4 rule add priority 100 lookup 203 || return 1
+}
+verify_transport_route() {
+ local net=$1 endpoint=$2 gateway=$3 account=$4
+ ip -n "$net" -4 -j route get "$endpoint" uid "$account" |
+  /usr/bin/python3 -Es -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (len(r)==1 and r[0].get("dev")=="vpn-peer" and r[0].get("gateway")==sys.argv[1]))' "$gateway"
+}
+userspace_tun() {
+ ip -n "$1" -d -j link show dev tun0 |
+  /usr/bin/python3 -Es -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (len(r)==1 and r[0].get("linkinfo",{}).get("info_kind")=="tun"))'
+}
+# END transport route helpers
 stop() {
  if [[ -f $pidfile ]]; then
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py stop-openvpn "$ns" || return 1
@@ -133,10 +158,16 @@ if [[ $1 == stop-all || $1 == cleanup-all ]]; then
    fi
    continue
   fi
-  if [[ $1 == stop-all ]]; then manual_stop || close_failed=1
-  else stop; rm -f /run/"$ns"-health.json; fi
+  # Do not enter another namespace after a failed teardown: a kernel network
+  # lock may be held globally. Leave remaining slots and their guards intact.
+  if [[ $1 == stop-all ]]; then
+   if ! manual_stop; then close_failed=1; break; fi
+  else
+   if ! stop; then close_failed=1; break; fi
+   rm -f /run/"$ns"-health.json
+  fi
  done
- if [[ ${close_failed:-0} == 1 ]]; then echo 'One or more connection slots could not be safely stopped. Inspect diagnostics and retry.'; exit 1; fi
+ if [[ ${close_failed:-0} == 1 ]]; then echo 'Shutdown incomplete. Further namespace cleanup halted. Inspect diagnostics; if the system is unresponsive, reboot safely before retrying.'; exit 1; fi
  if [[ $1 == cleanup-all ]]; then
   for i in {1..8}; do
    ns=$(slot_name "$i")
@@ -175,7 +206,15 @@ if [[ $1 == diagnostics ]]; then
  echo '=== Isolated interfaces and routes ==='
  ip -n "$ns" -br addr || true
  ip -n "$ns" -4 route || true
- echo '=== Namespace guard ==='
+ echo '=== Transport safety (read-only) ==='
+ if userspace_tun "$ns"; then
+  echo 'VPN data channel: userspace TUN (DCO disabled)'
+ else
+  echo 'VPN data channel: not verified (inactive or unexpected interface)'
+ fi
+ ip -n "$ns" -4 rule show || true
+ ip -n "$ns" -4 route show table 203 || true
+ echo '=== Namespace guard ===' 
  ip netns exec "$ns" nft list table inet vpn_guard || true
  echo '=== Security inspection (read-only; not a leak test) ==='
  if [[ -f $sessionfile ]] && ip netns exec "$ns" nft -n list chain inet vpn_guard output |
@@ -250,7 +289,11 @@ except (OSError, ValueError, TypeError, KeyError, IndexError):
     sys.exit('Active VPN location changed or is not verified. Retry after the health check.')
 PY_CHECK
  fi
- ip -n "$ns" link show tun0 >/dev/null
+ userspace_tun "$ns" || { echo 'Unexpected VPN interface type; disconnect and reconnect using userspace TUN.'; exit 1; }
+ # The session guard below validates the root-owned endpoint metadata; also
+ # require the transport route itself to point outside tun0.
+ launch_endpoint=$(/usr/bin/python3 -Es -c 'import ipaddress,json,sys; print(ipaddress.IPv4Address(json.load(open(sys.argv[1]))["address"]))' "$sessionfile") || exit 1
+ verify_transport_route "$ns" "$launch_endpoint" "$hostip" 0 && verify_transport_route "$ns" "$launch_endpoint" "$hostip" "$(id -u nm-openvpn)" || { echo 'VPN endpoint route is not verified; refusing launch.'; exit 1; }
  # An existing chain name is not proof of a functioning Kill Switch.
  ip netns exec "$ns" nft -n list chain inet vpn_guard output |
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)" || exit 1
@@ -328,7 +371,11 @@ finish_start() {
  local result=$?
  [[ -z $authfile ]] || rm -f -- "$authfile"
  [[ -z $runtimecfg ]] || rm -f -- "$runtimecfg"
- if (( result != 0 && started_new )); then stop || true; rm -f "$healthfile"; fi
+ if (( result != 0 && started_new )); then
+  # Exactly one teardown attempt; do not retry into a stuck kernel operation.
+  if ! stop; then : > /run/"$ns"-close-pending; echo 'Failed to stop incomplete VPN; slot reserved.' >&2; fi
+  rm -f "$healthfile"
+ fi
 }
 trap finish_start EXIT
 authfile=$(mktemp /run/vpn-apps-auth.XXXXXXXX)
@@ -420,6 +467,8 @@ ip link set "$host" up
 ip -n "$ns" link set vpn-peer up
 ip -n "$ns" link set lo up
 ip -n "$ns" route replace default via "$hostip"
+pin_transport_route "$ns" "$remote" "$hostip" || { echo 'Cannot pin VPN endpoint route.'; exit 1; }
+verify_transport_route "$ns" "$remote" "$hostip" 0 && verify_transport_route "$ns" "$remote" "$hostip" "$uid" || { echo 'VPN endpoint route is not verified; refusing connection.'; exit 1; }
 if ! firewall-cmd --permanent --zone=vpnapps --query-interface="$host" >/dev/null; then
  firewall-cmd --permanent --zone=vpnapps --add-interface="$host" >/dev/null
 fi
@@ -430,7 +479,8 @@ if [[ $(sysctl -n net.ipv4.ip_forward) != 1 ]]; then
  sysctl -qw net.ipv4.ip_forward=1
 fi
 configure_dns "/etc/netns/$ns"
-# Preserve tested invocation; transient credentials are removed on exit.
+# DCO is deliberately disabled for all managed connections (TCP and UDP).
+# Do not retry with DCO if the option or startup fails. Transient credentials are removed on exit.
 # Logs contain connection metadata, not passwords. Do not follow symlinks or
 # truncate hard-linked or foreign files; keep them accessible only to root.
 if [[ -L $logfile || ( -e $logfile && ( ! -f $logfile || $(stat -c %u "$logfile") != 0 || $(stat -c %h "$logfile") != 1 ) ) ]]; then
@@ -439,12 +489,16 @@ fi
 : > "$logfile"
 chmod 600 "$logfile"
 started_new=1
-ip netns exec "$ns" openvpn --config "$runtimecfg" --auth-user-pass "$authfile" --dev tun0 "${dns_args[@]}" --pull-filter ignore redirect-gateway --redirect-gateway def1 --writepid "$pidfile" --log "$logfile" --daemon "$ns" 9>&-
+ip netns exec "$ns" openvpn --config "$runtimecfg" --disable-dco --auth-user-pass "$authfile" --dev tun0 "${dns_args[@]}" --pull-filter ignore redirect-gateway --redirect-gateway def1 --writepid "$pidfile" --log "$logfile" --daemon "$ns" 9>&-
 
 # Wait for the new session, not a stale log or merely a PID.
 for ((i=0;i<45;i++)); do
- if grep -q 'AUTH_FAILED' "$logfile"; then stop; echo 'Proton authentication failed'; exit 1; fi
+ if grep -q 'AUTH_FAILED' "$logfile"; then echo 'Proton authentication failed'; exit 1; fi
  if grep -q 'Initialization Sequence Completed' "$logfile" && ip -n "$ns" link show tun0 >/dev/null 2>&1; then
+  # Never publish a healthy session or launch a monitor for an unexpected
+  # offload device, or if OpenVPN's route setup changed the transport path.
+  userspace_tun "$ns" || { echo 'Unexpected VPN interface type; userspace TUN required.'; exit 1; }
+  verify_transport_route "$ns" "$remote" "$hostip" 0 && verify_transport_route "$ns" "$remote" "$hostip" "$uid" || { echo 'VPN endpoint route changed during initialization.'; exit 1; }
   # The monitor is detached and does not inherit the operation lock or credentials.
   read -r monitor_pid < "$pidfile"
   /usr/bin/python3 -Es - "$sessionfile" "$monitor_pid" "$2" "$slot" "$protocol" "$port" "$remote" <<'PY_SESSION'
@@ -464,6 +518,5 @@ PY_SESSION
  fi
  sleep 1
 done
-stop
 echo 'Tunnel initialization timed out; inspect VPN log.'
 exit 1

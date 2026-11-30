@@ -32,6 +32,19 @@ if cmd=='ip':
   n=a[1]
   if a[2:4]==['addr','add']:s['ns'][n]['peer']=a[4]
   if a[2:6]==['-4','-o','addr','show']:print('1: vpn-peer inet '+s['ns'][n]['peer']+' scope global')
+  if a[2:6]==['-4','route','replace','unreachable']:
+   s['ns'][n]['fallback']=a[6]
+  if a[2:5]==['-4','route','flush']:s['ns'][n].pop('pin',None);s['ns'][n].pop('fallback',None)
+  if a[2:5]==['-4','route','replace'] and 'via' in a:
+   if s.get('fail_pin')==n:done(1)
+   s['ns'][n]['pin']={'endpoint':a[5],'gateway':arg('via')}
+  if a[2:5]==['-4','rule','add']:s['ns'][n]['policy']=True
+  if a[2:6]==['-4','-j','route','get']:
+   pin=s['ns'][n].get('pin',{});valid=s['ns'][n].get('policy') and pin.get('endpoint')==a[6]+'/32' and not s.get('bad_route')==n and not (s.get('bad_route_after_start')==n and s['ns'][n].get('vpn_pid'))
+   print(json.dumps([{'dev':'vpn-peer' if valid else 'tun0','gateway':pin.get('gateway')}]))
+  if a[2:6]==['-d','-j','link','show']:
+   if not s['ns'][n].get('vpn_pid') or not (proc/str(s['ns'][n]['vpn_pid'])).exists():done(1)
+   print(json.dumps([{'linkinfo':{'info_kind':'ovpn' if s.get('dco_interface')==n else 'tun'}}]));done()
   if a[2:4]==['link','show'] and a[-1]=='tun0':done(0 if s['ns'][n].get('vpn_pid') and (proc/str(s['ns'][n]['vpn_pid'])).exists() else 1)
   done()
  if a[:2]==['netns','exec']:
@@ -73,6 +86,7 @@ if cmd=='vpn-apps-monitor':
 if cmd=='vpn_apps_instances.py':
  import shutil
  if a[0]=='stop-openvpn':
+  if s.get('fail_stop')==a[1]:done(1)
   pid=(run/(a[1]+'.pid')).read_text().strip();shutil.rmtree(proc/pid,ignore_errors=True);done()
  assert a[0]=='close-apps'
  if s.get('fail_close')==a[1]:done(1)

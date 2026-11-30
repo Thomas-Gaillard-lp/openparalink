@@ -23,3 +23,22 @@ inspect the local journal (`sudo tail -n 100 /var/lib/vpn-apps/shutdown.log`) an
 report the last stage reached, after reviewing it. A previous incomplete quit
 warning is not evidence of a network leak. If a hard freeze occurs, stop testing
 and preserve the system journal and shutdown log after reboot.
+
+## DCO and endpoint routing (2.5.2)
+
+Before testing on hardware, verify the CI regression and actual local OpenVPN
+TCP lifecycle lab on the exact commit. Start from a clean reboot without an
+active old-version VPN. Confirm `VPN data channel: userspace TUN (DCO disabled)`
+in raw diagnostics and inspect `ip -n vpn-apps -d link show dev tun0` after a
+successful single-slot connection (the `tun` link kind is expected, not `ovpn`).
+The raw report includes the namespace-only table 203 and policy rules. Do not
+share unredacted IPs. First test an idle manager, then one empty tunnel, then a
+disposable traffic-generating app in an isolated VM. Test independent connections
+only after the single connection succeeds; save work and stop at any anomaly.
+The CI test uses ephemeral local TLS certificates and exercises the production
+route helpers with actual encrypted TCP TUN traffic, a conflicting main-table
+route, physical-link loss, unreachable fallback and three shutdown cycles. It
+is not an end-to-end Proton, Fedora/Discord, or full controller test. It never
+enables DCO. If a shutdown operation fails, later slots are intentionally left
+intact rather than risking more kernel operations. Do not deliberately reproduce
+the old DCO fault or retry while the host is unresponsive.

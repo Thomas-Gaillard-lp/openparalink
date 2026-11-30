@@ -130,3 +130,15 @@ weaken firewall protection. The UI progress is phase-level, not a live stream
 of individual backend actions.
 The existing namespace-membership termination policy is retained; a separate
 launch-provenance/cgroup model would require broader qualification.
+
+V2.5.2 transport route isolation
+Controller functions pin_transport_route, verify_transport_route and userspace_tun
+are exercised by hermetic controller fixtures and sourced verbatim by the
+separate disposable-VM TLS lifecycle test. Table 203 and policy priority 100
+are reserved inside each owned namespace. The primary server /32 route via
+vpn-peer is metric 10; the unreachable /32 backup uses metric 32760. The policy
+lookup falls through for other destinations. The main table remains OpenVPN's
+normal redirect-gateway def1 table. Guard rules still allow only root/nm-openvpn
+transport traffic via the peer. No host routing table receives the new policy.
+Run tests/openvpn-tcp-lab.sh only in a disposable privileged VM with OpenVPN,
+OpenSSL, nftables, iproute2 and /dev/net/tun. The lab disables DCO on both peers.

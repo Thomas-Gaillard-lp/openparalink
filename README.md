@@ -3,7 +3,7 @@
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
 
-**Version 2.5.1 · Private beta · GPL-3.0-or-later**
+**Version 2.5.2 · Private beta · GPL-3.0-or-later**
 
 Open ParaLink manages independent OpenVPN connections and launches selected applications inside their respective Linux network namespaces. It is a VPN manager, not a VPN provider. You need a compatible OpenVPN profile and, where required, credentials from your own provider.
 
@@ -17,11 +17,13 @@ Open ParaLink manages independent OpenVPN connections and launches selected appl
 
 ## Download and install
 
+**2.5.2 reliability candidate:** DCO is deliberately disabled in all managed connections following a reported kernel `ovpn` lockup. This avoids the affected offload path, but the original Fedora incident is not yet qualified as resolved. Start upgrades from a freshly rebooted system without connecting an old VPN. See [shutdown qualification](docs/BETA-TESTING.md#dco-and-endpoint-routing-252).
+
 See [Releases](../../releases) and the [quick start](docs/QUICKSTART.md). Use a test machine or VM for the beta. Review the [distribution prerequisites](DISTRIBUTIONS.txt) before installing.
 
 | Target | Package | Qualification |
 |---|---|---|
-| Fedora KDE | `.run`, RPM build workflow | Earlier versions tested; 2.5.1 runtime pending |
+| Fedora KDE | `.run`, RPM build workflow | Earlier versions tested; 2.5.2 runtime pending |
 | Debian 12/13, Ubuntu 24.04+, Mint 22+ | `.deb` | Build and extraction tested; desktop runtime pending |
 | Arch / EndeavourOS | PKGBUILD, native package build workflow | Runtime and hosted build pending |
 

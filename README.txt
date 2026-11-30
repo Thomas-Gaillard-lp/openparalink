@@ -1,16 +1,16 @@
-Open ParaLink v2.5.1 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
+Open ParaLink v2.5.2 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
 Development candidate: Fedora standalone installer; Debian/Ubuntu/Mint and Arch native packaging targets. See DISTRIBUTIONS.txt before installation.
 
-QUICK START / UPGRADE FROM OPEN PARALINK v2.3 (FEDORA STANDALONE)
-1. Close ALL VPN-launched applications. Disconnect the VPN and quit the manager
-   from the tray. If v2.0 reports Offline despite an initialized tunnel, use
-   `sudo /usr/local/sbin/vpn-appsctl stop-all` before installing. This stops
-   only the managed isolated tunnels; close all isolated applications first.
-   Also disconnect any global NetworkManager VPN. Keep your v2.3
-   source and installer as a fallback. Back up /etc/vpn-apps, the registry
-   /etc/vpn-apps-locations.json, and ~/.config/vpn-apps if desired (the first
-   contains private files; keep backups root-only).
-2. Extract the ZIP and open Open-ParaLink-v2.5.1-Installer.run as your normal
+QUICK START / UPGRADE (FEDORA STANDALONE)
+1. If upgrading a prior release, save work and start from a freshly rebooted
+   system without reconnecting any old managed VPN. Do not trigger old active
+   tunnel shutdown solely to install this update: a Linux OpenVPN DCO lockup
+   was observed with v2.5.1. Close an idle previous manager before installation;
+   if the system is unresponsive, reboot safely and do not retry the old VPN.
+   Disconnect any global NetworkManager VPN. Keep private backups of /etc/vpn-apps,
+   /etc/vpn-apps-locations.json and ~/.config/vpn-apps if desired. Preserve their
+   permissions and never share credentials or private keys.
+2. Extract the ZIP and open Open-ParaLink-v2.5.2-Installer.run as your normal
    desktop user. If necessary mark it executable in Dolphin properties. Authorize
    the local installer through Polkit. Existing locations, KWallet credentials,
    application list, app preferences and profile tuning are retained. The installer
@@ -145,7 +145,7 @@ V2.3 SECURITY AND MAINTAINABILITY
 See SECURITY-REVIEW.txt and DEVELOPER-GUIDE.txt for the audit scope, invariants,
 source organization and remaining qualifications. The release includes the
 read-only tests/qualify-live.sh script in the source archive. Fedora remains
-the previously tested target; see DISTRIBUTIONS.txt for v2.5.1. No independent audit or leak-free certification is claimed.
+the previously tested target; see DISTRIBUTIONS.txt for v2.5.2. No independent audit or leak-free certification is claimed.
 
 V2.4 PORTABILITY
 See DISTRIBUTIONS.txt for native package commands, firewall prerequisites and limitations.
@@ -166,3 +166,20 @@ It contains UTC timestamps, slot numbers, fixed operation names and process IDs,
 not credentials, app paths or VPN addresses. One previous journal is retained.
 No claim is made that this update resolves the reported Fedora hard freeze.
 Do not intentionally reproduce a system freeze on a critical computer.
+
+V2.5.2 OPENVPN TRANSPORT RELIABILITY
+All managed TCP/UDP sessions explicitly use --disable-dco. No option to re-enable
+DCO is offered. A standard userspace TUN device is verified before the session is
+published and before launch. The VPN server route is pinned in table 203 with
+policy priority 100 in each owned namespace only, with an unreachable /32 fallback
+if its physical route disappears. This intentionally blocks unprivileged traffic
+addressed to the VPN transport server rather than routing it via the tunnel.
+The existing nft output guard and host forwarding policy remain unchanged.
+Shutdown still lowers the peer, drains probes, stops the daemon, then closes apps.
+Global cleanup stops on a failed slot instead of entering additional namespaces.
+Remaining slots may still be connected; an incomplete quit is never success.
+If shutdown fails with system responsiveness problems, stop testing, preserve
+/var/lib/vpn-apps/shutdown.log and the previous boot kernel journal after a safe
+reboot. Do not keep retrying a failed kernel operation. DCO avoidance is a targeted
+workaround, not proof that all kernel lockups are fixed. Userspace encryption can
+increase CPU usage or reduce maximum throughput. No performance claim is made.

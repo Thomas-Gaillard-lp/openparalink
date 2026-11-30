@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.2 — OpenVPN DCO reliability correction
+
+- Force `--disable-dco` for every managed TCP/UDP connection on OpenVPN 2.6 and later, with no DCO-enabled retry.
+- Require the observed `tun` link kind and verify the VPN server route before starting the daemon, after initialization and before application launch (TUN verification occurs after initialization and before launch).
+- Pin the VPN endpoint in a namespace-local policy table with an unreachable fallback; retain the mandatory output guard.
+- Stop global cleanup on the first failed shutdown operation; do not retry failed daemon termination in the startup failure handler.
+- Report the observed data-channel mode in raw and privacy-safe diagnostics. Preserve the v2.5.1 shutdown journal and probe barrier.
+- Add controller regression coverage and a local TLS/OpenVPN TCP lifecycle test to CI.
+- The second Fedora freeze was associated with kernel `ovpn` soft lockups during teardown; this release bypasses DCO but requires real-system qualification. Do not reproduce the fault using the old release.
+
 ## 2.5.1 — Shutdown reliability candidate
 
 - Drain per-slot health probes after lowering the peer and before stopping the daemon.

@@ -11,6 +11,8 @@ from pathlib import Path
 import tempfile
 
 FLAGS = {
+    'VPN data channel: userspace TUN (DCO disabled)': ('VPN data channel', 'userspace TUN'),
+    'VPN data channel: not verified (inactive or unexpected interface)': ('VPN data channel', 'not verified'),
     'Expected output guard: verified': ('Firewall guard', 'verified'),
     'Expected output guard: not verified (inactive, legacy or changed)': ('Firewall guard', 'not verified'),
     'net.ipv6.conf.all.disable_ipv6 = 1': ('IPv6 all disable flag', '1'),
@@ -26,7 +28,7 @@ HEALTH_KEYS = {'guard_ok': 'Health guard probe', 'dns_ok': 'Application DNS prob
 
 def safe_summary(kind, raw):
     """Return constant labels and validated enumerated states only."""
-    lines = ['Open ParaLink 2.5.1 — privacy-safe summary',
+    lines = ['Open ParaLink 2.5.2 — privacy-safe summary',
              'Snapshot only; not a leak test or proof of current connectivity.']
     if kind != 'Diagnostics':
         lines.append('Raw VPN/application logs omitted. Describe the failure manually.')
