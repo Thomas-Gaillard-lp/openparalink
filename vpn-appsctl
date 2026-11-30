@@ -81,7 +81,7 @@ if [[ $1 != stop-all && $1 != cleanup-all && -e /run/netns/$ns ]] && ! owned_nam
 close_apps() {
  [[ -e /run/netns/$ns ]] || return 0
  ip netns exec "$ns" nft list chain inet vpn_guard output >/dev/null || { echo 'Cannot verify managed namespace guard; close applications manually.'; return 1; }
- /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py close-apps "$ns" || return 1
+ /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py close-apps "$ns" /var/lib/vpn-apps/shutdown.log || return 1
  # Allow transient privileged probe/launcher wrappers to exit without killing them.
  for i in {1..40}; do
   remaining=$(ip netns pids "$ns") || return 1
@@ -90,15 +90,35 @@ close_apps() {
  done
  echo 'Namespace still contains processes. Disconnect again after closing them.'; return 1
 }
+# Slot one has no numeric suffix; normalize it before writing the journal.
+shutdown_event() {
+ local number=1
+ [[ $ns == vpn-apps ]] || number=${ns#vpn-apps-}
+ /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_shutdown.py /var/lib/vpn-apps/shutdown.log "$number" "$1" || true
+}
 manual_stop() {
- : > /run/"$ns"-close-pending
- # Intentional shutdown is an additional physical-link barrier. Recovery uses
- # stop(), not manual_stop(), and can re-enable the peer after guard validation.
- if [[ -e /run/netns/$ns ]]; then ip -n "$ns" link set vpn-peer down || return 1; fi
- stop || return 1
+ shutdown_event requested
+ : > /run/"$ns"-close-pending || return 1
+ # Block the physical link before waiting for any in-flight health probe.
+ shutdown_event peer-down-begin
+ if [[ -e /run/netns/$ns ]]; then ip -n "$ns" link set vpn-peer down || { shutdown_event failed; return 1; }; fi
+ shutdown_event peer-down-done
+ # Background monitor uses this separate lock only while probing. The marker
+ # above prevents new probes, including a worker waking during shutdown.
+ shutdown_event probe-drain-begin
+ if ! (flock -w 35 8) 8>/run/"$ns"-probe.lock; then
+  shutdown_event failed; echo 'Health probe did not drain; slot remains isolated. Retry disconnect.'; return 1
+ fi
+ shutdown_event probe-drain-done
+ shutdown_event vpn-stop-begin
+ stop || { shutdown_event failed; return 1; }
+ shutdown_event vpn-stop-done
  rm -f /run/"$ns"-health.json
- close_apps || return 1
+ shutdown_event apps-close-begin
+ close_apps || { shutdown_event failed; return 1; }
+ shutdown_event apps-close-done
  rm -f /run/"$ns"-close-pending
+ shutdown_event complete
 }
 if [[ $1 == stop ]]; then manual_stop; exit; fi
 # Use the same global mutation lock for all slots. Cleanup never removes a
@@ -181,6 +201,8 @@ if [[ $1 == diagnostics ]]; then
  stat -c '%a %U:%G %n' "/etc/netns/$ns" "/etc/netns/$ns"/{resolv,nsswitch}.conf || true
  cat "/etc/netns/$ns/resolv.conf" || true
  grep '^hosts:' "/etc/netns/$ns/nsswitch.conf" || true
+ echo '=== Recent shutdown journal (UTC) ==='
+ if [[ -f /var/lib/vpn-apps/shutdown.log ]]; then tail -n 40 /var/lib/vpn-apps/shutdown.log; fi
  echo '=== Health ===' 
  if [[ -f "$healthfile" ]]; then cat "$healthfile"; echo; fi
  exit 0

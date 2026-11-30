@@ -94,6 +94,7 @@ class MultiBackendTests(unittest.TestCase):
   for name in ('ip','firewall-cmd','nmcli','sysctl','id','setsid','systemctl','openvpn','vpn-apps-locations','vpn-apps-monitor','vpn-apps-performance','vpn-apps-firewall','vpn_apps_instances.py'):
    p=(self.lib if name.startswith('vpn-apps-') or name=='vpn_apps_instances.py' else self.b)/name;p.write_text(MOCK);p.chmod(0o755)
   (self.lib/'vpn_apps_guard.py').write_bytes((ROOT/'vpn_apps_guard.py').read_bytes())
+  (self.lib/'vpn_apps_shutdown.py').write_bytes((ROOT/'vpn_apps_shutdown.py').read_bytes())
   src=(ROOT/'vpn-appsctl').read_text().replace('export PATH=/usr/sbin:/usr/bin',f'export PATH={self.b}:/usr/sbin:/usr/bin')
   # Replace only real path prefixes; never run destructive host operations.
   for path, dest in [('/usr/local/libexec',self.lib),('/run/',str(self.r)+'/'),("dir='/run'",f"dir='{self.r}'"),('/proc/',str(self.p)+'/'),('/etc/netns/',str(self.root/'etc/netns')+'/'),('/etc/vpn-apps/',str(self.root/'etc/vpn-apps')+'/'),('/var/log/',str(self.root/'var/log')+'/'),('/var/lib/vpn-apps/',str(self.root/'var/lib/vpn-apps')+'/')]:src=src.replace(path,str(dest))
@@ -106,6 +107,33 @@ class MultiBackendTests(unittest.TestCase):
   else:self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
   return r
  def start_two(self):self.call(1,'start','Milano');self.call(2,'start','Marseille','8443')
+ def test_shutdown_journal_and_barrier_order(self):
+  self.call(1,'start-new','Milano');self.call(2,'start-new','Marseille')
+  self.call(1,'stop')
+  journal=(self.root/'var/lib/vpn-apps/shutdown.log').read_text().splitlines()
+  stages=[line.split('slot=1 ',1)[1] for line in journal]
+  self.assertEqual(stages,['requested','peer-down-begin','peer-down-done','probe-drain-begin','probe-drain-done','vpn-stop-begin','vpn-stop-done','apps-close-begin','apps-close-done','complete'])
+  self.assertTrue((self.r/'vpn-apps-2.pid').exists())
+  self.assertFalse((self.r/'vpn-apps-close-pending').exists())
+ def test_controller_waits_for_inflight_probe(self):
+  import fcntl,time
+  self.call(1,'start-new','Milano');self.call(2,'start-new','Marseille')
+  with (self.r/'vpn-apps-probe.lock').open('wb') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX)
+   proc=subprocess.Popen(['bash',str(self.ctl),'--slot','1','stop'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,FAKE_ROOT=str(self.root),SUDO_UID='1000'))
+   try:
+    journal=self.root/'var/lib/vpn-apps/shutdown.log';deadline=time.monotonic()+8
+    while not journal.exists() or 'probe-drain-begin' not in journal.read_text():
+     self.assertIsNone(proc.poll());self.assertLess(time.monotonic(),deadline);time.sleep(.05)
+    self.assertTrue((self.r/'vpn-apps.pid').exists())
+    self.assertIn(['ip','-n','vpn-apps','link','set','vpn-peer','down'],self.read()['calls'])
+    self.assertNotIn('vpn-stop-begin',journal.read_text())
+    self.assertTrue((self.r/'vpn-apps-2.pid').exists())
+    fcntl.flock(lock,fcntl.LOCK_UN)
+    out,err=proc.communicate(timeout=10);self.assertEqual(proc.returncode,0,(out,err))
+    self.assertFalse((self.r/'vpn-apps.pid').exists());self.assertTrue((self.r/'vpn-apps-2.pid').exists())
+   finally:
+    if proc.poll() is None:proc.kill();proc.communicate()
  def test_parallel_start_stop_launch(self):
   self.start_two();s=self.read();first=(self.r/'vpn-apps.pid').read_text();second=(self.r/'vpn-apps-2.pid').read_text();self.assertNotEqual(first,second);self.assertEqual(s['host'],{'vpn-host':'10.203.0.1/30','vpn-host-2':'10.203.0.5/30'});self.assertEqual(s['ns']['vpn-apps-2']['peer'],'10.203.0.6/30')
   for n,endpoint in [('vpn-apps','195.86.6.249 tcp dport 443'),('vpn-apps-2','149.102.245.129 tcp dport 8443')]:

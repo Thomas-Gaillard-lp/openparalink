@@ -113,3 +113,20 @@ third-party log lines. The raw report remains available locally. Do not replace
 this allowlist with a blacklist or claim the summary is a leak certification.
 See docs/RELEASING.md for hosted builds and contributor guidance. The kernel
 lab tests local simulated tunnel interfaces, not an actual OpenVPN server.
+
+V2.5.1 shutdown coordination
+---------------------------
+The controller holds the existing global mutation lock. A separate per-slot
+probe lock is held by vpn-apps-monitor during each complete health sample. Manual
+stop publishes close-pending, disables the peer, and drains that lock before
+stopping the VPN daemon or signalling resident apps. The monitor rechecks the
+marker before publishing. No process in another namespace is intentionally
+closed. The close-pending marker remains when cleanup cannot be verified.
+vpn_apps_shutdown.py writes bounded UTC breadcrumbs to a root-only file; it
+uses no arbitrary log content and fsyncs both file and parent directory.
+The GUI writes its own private pending marker before calling sudo and clears
+it only on successful quit. Storage failure is best effort, not a reason to
+weaken firewall protection. The UI progress is phase-level, not a live stream
+of individual backend actions.
+The existing namespace-membership termination policy is retained; a separate
+launch-provenance/cgroup model would require broader qualification.

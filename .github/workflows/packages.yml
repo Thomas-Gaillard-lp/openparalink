@@ -18,12 +18,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/assets"
           bash packaging/build-deb.sh "$RUNNER_TEMP/assets"
-          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.5-Installer.run"
+          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.5.1-Installer.run"
           dpkg-deb --info "$RUNNER_TEMP/assets/"*.deb
           dpkg-deb -x "$RUNNER_TEMP/assets/"*.deb "$RUNNER_TEMP/deb-extracted"
           test -x "$RUNNER_TEMP/deb-extracted/usr/bin/openparalink"
           test -r "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_report.py"
-          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.5-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
+          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.5.1-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
           cmp manager.py "$RUNNER_TEMP/installer-extracted/manager.py"
           (cd "$RUNNER_TEMP/assets" && sha256sum *.deb *.run > SHA256SUMS-deb-installer.txt)
       - name: Check DEB dependency resolution in clean distro containers
@@ -31,7 +31,7 @@ jobs:
           for image in debian:12 debian:13 ubuntu:24.04; do
             docker run --rm -v "$RUNNER_TEMP/assets:/assets:ro" "$image" sh -ec '
               apt-get update -qq
-              apt-get -s install /assets/openparalink_2.5-1_all.deb > /tmp/plan
+              apt-get -s install /assets/openparalink_2.5.1-1_all.deb > /tmp/plan
               cat /tmp/plan
               if grep -q "^Inst firewalld " /tmp/plan; then
                 echo "Unexpected automatic firewall installation" >&2; exit 1

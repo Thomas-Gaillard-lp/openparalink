@@ -112,3 +112,15 @@ Live: use LIVE-VALIDATION.txt and tests/qualify-live.sh for the checks below.
 Record OS, desktop, kernel, OpenVPN, nftables and firewalld versions, test inputs
 and observations. A failed or untested case is not a pass. Before public stable
 release, obtain independent review and qualify each supported distribution.
+
+2.5.1 shutdown addendum
+---------------------
+Manual stop now serializes against the detached health probe for that slot.
+The guard and peer-down ordering remain fail closed; on probe-drain timeout
+the slot is kept reserved and the link remains disabled. No firewall rules,
+provider profiles or external endpoints changed. Termination still uses PID
+file descriptors, namespace membership and service-account exclusions; it does
+not prove every eligible process was launched by the GUI. A deliberate process
+that leaves its namespace or delegates work is outside this assurance. The
+reported desktop hard freeze remains unresolved and the change is not a kernel
+or NVIDIA driver fix. Real desktop stress tests and independent audit pending.

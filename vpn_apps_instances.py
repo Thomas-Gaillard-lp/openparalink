@@ -216,7 +216,7 @@ def sidebar_statuses(sessions,reports,reserved,recovering,locations,uid,failed=(
     return rows
 
 
-def close_namespace_apps(name, *, grace=5, force=3, run=pathlib.Path("/run"), proc_root=pathlib.Path("/proc")):
+def close_namespace_apps(name, *, grace=10, force=3, journal=None, run=pathlib.Path("/run"), proc_root=pathlib.Path("/proc")):
     """Terminate only non-root, non-VPN processes in the owned namespace.
 
     Caller holds the controller mutation lock and has already stopped OpenVPN.
@@ -258,6 +258,11 @@ def close_namespace_apps(name, *, grace=5, force=3, run=pathlib.Path("/run"), pr
                 # PID start time prevents repeatedly signalling the same process.
                 ident=(proc/'stat').read_text().rsplit(')',1)[1].split()[19]
                 if sig is not None and (pid,ident,sig) not in sent:
+                    # Recheck namespace membership immediately before signalling.
+                    if key((proc/'ns/net').stat()) != key(expected):
+                        continue
+                    if journal is not None:
+                        journal('term' if sig == signal.SIGTERM else 'kill', pid)
                     signal.pidfd_send_signal(fd,sig)
                     sent.add((pid,ident,sig))
                 remaining+=1
@@ -332,11 +337,17 @@ def privileged_main():
     import sys
 
     actions = {'close-apps': close_namespace_apps, 'stop-openvpn': stop_openvpn}
-    if os.geteuid() != 0 or len(sys.argv) != 3 or sys.argv[1] not in actions:
+    if os.geteuid() != 0 or len(sys.argv) not in (3, 4) or sys.argv[1] not in actions or (len(sys.argv) == 4 and sys.argv[1] != 'close-apps'):
         sys.exit('Invalid privileged command')
     try:
-        actions[sys.argv[1]](sys.argv[2])
-    except (OSError, ValueError, RuntimeError, LookupError) as error:
+        if len(sys.argv) == 4:
+            from vpn_apps_shutdown import best_effort
+            name = sys.argv[2]
+            slot = next(i for i in SLOTS if Instance(i).name == name)
+            close_namespace_apps(name, journal=lambda event, pid: best_effort(sys.argv[3], slot, event, pid))
+        else:
+            actions[sys.argv[1]](sys.argv[2])
+    except (OSError, ValueError, RuntimeError, LookupError, StopIteration) as error:
         sys.exit(str(error))
 
 

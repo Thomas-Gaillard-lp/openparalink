@@ -6,12 +6,15 @@ The controller owns lifecycle changes. This worker never repairs firewall rules
 or initiates a connection, and never holds the global operation lock.
 """
 
+import contextlib
+import fcntl
 import ipaddress
 import json
 import os
 import pathlib
 import pwd
 import subprocess
+import stat
 import sys
 import tempfile
 import time
@@ -138,15 +141,31 @@ def message(data):
     return 'Tunnel initialized; application HTTPS probe failed'
 
 
+@contextlib.contextmanager
+def probe_barrier():
+    """Serialize probes per slot and refuse new work once manual stop begins."""
+    marker = RUN / (NS + '-close-pending')
+    fd = os.open(RUN / (NS + '-probe.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise PermissionError('Unsafe probe lock')
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield not marker.exists()
+    finally:
+        os.close(fd)
+
+
 def sample(pid, server, ident, account):
-    if not current(pid, ident):
-        return None
-    data = guarded_probe(account)
-    if not current(pid, ident):
-        return None
-    data.update(slot=SLOT, pid=pid, identity=ident[0], server=server, checked=time.monotonic())
-    publish(data)
-    return data
+    with probe_barrier() as allowed:
+        if not allowed or not current(pid, ident):
+            return None
+        data = guarded_probe(account)
+        if (RUN / (NS + '-close-pending')).exists() or not current(pid, ident):
+            return None
+        data.update(slot=SLOT, pid=pid, identity=ident[0], server=server, checked=time.monotonic())
+        publish(data)
+        return data
 
 
 def main():
@@ -157,7 +176,10 @@ def main():
     SLOT, NS, STATUS = instance.slot, instance.name, instance.healthfile(RUN)
     args = sys.argv[1:]
     if args[0] == '--check':
-        data = guarded_probe(probe_account(args[1]))
+        with probe_barrier() as allowed:
+            if not allowed:
+                sys.exit('Connection is closing')
+            data = guarded_probe(probe_account(args[1]))
         if data['ok']:
             print(data['ip'])
             return
@@ -176,12 +198,12 @@ def main():
             sys.exit('Tunnel changed during application connectivity check')
         print(message(data))
         return
-    while current(pid, ident):
+    while current(pid, ident) and not (RUN / (NS + '-close-pending')).exists():
         # Initial status is published synchronously by the connection helper.
         # Check identity each second so stale workers exit promptly after stop.
         for _ in range(30):
             time.sleep(1)
-            if not current(pid, ident):
+            if not current(pid, ident) or (RUN / (NS + '-close-pending')).exists():
                 return
         if sample(pid, server, ident, account) is None:
             return

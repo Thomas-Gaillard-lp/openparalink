@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.1 — Shutdown reliability candidate
+
+- Drain per-slot health probes after lowering the peer and before stopping the daemon.
+- Durable, bounded root-only shutdown journal and a user-side incomplete-quit marker.
+- Wait for GUI network and performance workers; show high-level shutdown progress.
+- Extend graceful application termination to ten seconds; retain PID and namespace checks.
+- Preserve the GitHub restricted-checkout test fix.
+- Reported Fedora hard freeze remains unexplained; real desktop validation pending.
+
 ## 2.5 — Private beta candidate
 
 - Default privacy-safe diagnostic summaries, with explicit raw-report view and mode-0600 atomic file export.

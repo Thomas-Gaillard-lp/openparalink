@@ -15,11 +15,20 @@ class QuitTests(unittest.TestCase):
   self.tray_type=Mock();self.tray_type.isSystemTrayAvailable.return_value=True
   self.env={'QMessageBox':self.msg,'QApplication':types.SimpleNamespace(instance=lambda:self.app),'QSystemTrayIcon':self.tray_type,'SLOTS':SLOTS,'HELPER':'/helper','time':self.clock}
   exec(compile(module,'manager.py','exec'),self.env)
-  self.m=Mock();m=self.m;m.busy=False;m.quit_pending=False;m.quit_requested=False;m.manual_stops=set();m.recoveries={i:Recovery() for i in SLOTS};m.recoveries[1].reset('Milano');m.recoveries[1].schedule(0);m.performance_pages={1:Mock(running=False),2:Mock(running=False)};m.buttons=[]
+  self.m=Mock();m=self.m;m.busy=False;m.network_busy=False;m.quit_pending=False;m.quit_requested=False;m.manual_stops=set();m.recoveries={i:Recovery() for i in SLOTS};m.recoveries[1].reset('Milano');m.recoveries[1].schedule(0);m.performance_pages={1:Mock(running=False),2:Mock(running=False)};m.buttons=[]
   for name in methods:setattr(m,name,types.MethodType(self.env[name],m))
   def work(kind,fn):m.busy=True;self.kind=kind;self.action=fn
   m.work.side_effect=work;m.sudo.return_value=''
  def request(self):self.m.quit_manager();self.assertEqual(self.kind,'Quit manager')
+ def test_marker_retained_on_failed_shutdown(self):
+  self.request();self.m.record_shutdown.assert_called_once_with(True)
+  self.m.finished(self.kind,False,'failed');self.m.record_shutdown.assert_called_once_with(True)
+ def test_marker_cleared_on_success(self):
+  self.request();self.action();self.m.finished(self.kind,True,'')
+  self.assertEqual([c.args for c in self.m.record_shutdown.call_args_list],[(True,),(False,)])
+ def test_network_probe_timeout_prevents_cleanup(self):
+  self.request();self.m.network_busy=True;self.clock.monotonic.side_effect=[0,16]
+  self.assertRaises(RuntimeError,self.action);self.m.sudo.assert_not_called()
  def test_no_exit_before_privileged_completion(self):
   self.request();self.assertFalse(self.m.quit_requested);self.app.quit.assert_not_called();self.m.tray.hide.assert_not_called();self.action();self.m.sudo.assert_called_once_with(['/helper','stop-all'],slot=1);self.app.quit.assert_not_called();self.m.finished(self.kind,True,'');self.assertTrue(self.m.quit_requested);self.m.timer.stop.assert_called_once();self.m.tray.hide.assert_called_once();self.app.quit.assert_called_once()
  def test_cancel_confirmation_preserves_state(self):

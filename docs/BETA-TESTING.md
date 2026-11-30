@@ -11,3 +11,15 @@ Testers should use a non-critical computer or VM and an authorized network. Reco
 - Report what passed, failed or was not tested. If a security issue is suspected, stop using the affected tunnel and contact the maintainer privately.
 
 Use the repository's bug report form. A safe diagnostic summary is the default export; it omits raw text. Do not attach raw VPN logs, profiles, screenshots containing identifiers, performance exports or credentials without reviewing them. Nothing uploads automatically.
+
+## Shutdown reliability (2.5.1)
+
+First verify an idle quit and a single connection without a resident app. Save
+all work; use a disposable VM or non-critical computer for repeated tests, then
+one disposable application, then two tunnels. Do not deliberately reproduce a
+hard freeze on a daily-use machine. Quit closes eligible namespace processes,
+not just the launcher PID. The Kill Switch remains mandatory. If shutdown fails,
+inspect the local journal (`sudo tail -n 100 /var/lib/vpn-apps/shutdown.log`) and
+report the last stage reached, after reviewing it. A previous incomplete quit
+warning is not evidence of a network leak. If a hard freeze occurs, stop testing
+and preserve the system journal and shutdown log after reboot.

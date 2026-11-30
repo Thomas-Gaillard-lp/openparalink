@@ -26,7 +26,7 @@ HEALTH_KEYS = {'guard_ok': 'Health guard probe', 'dns_ok': 'Application DNS prob
 
 def safe_summary(kind, raw):
     """Return constant labels and validated enumerated states only."""
-    lines = ['Open ParaLink 2.5 — privacy-safe summary',
+    lines = ['Open ParaLink 2.5.1 — privacy-safe summary',
              'Snapshot only; not a leak test or proof of current connectivity.']
     if kind != 'Diagnostics':
         lines.append('Raw VPN/application logs omitted. Describe the failure manually.')
@@ -55,14 +55,23 @@ def safe_summary(kind, raw):
     return '\n'.join(lines) + '\n'
 
 
-def save_private_report(path, text):
+def save_private_report(path, text, *, durable=False):
     """Atomically replace a user-selected file with a private mode-0600 file."""
     path = Path(path)
     fd, temporary = tempfile.mkstemp(prefix='.openparalink-report-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(text)
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
+        if durable:
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

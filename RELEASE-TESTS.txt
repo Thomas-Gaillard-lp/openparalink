@@ -56,3 +56,13 @@ remain pending on GitHub. No native package was installed and no actual VPN or
 desktop integration has been validated for 2.5. Retain the firewalld requirement;
 no UFW or independent host firewall backend introduced. This is not a security
 audit, anonymity guarantee or certified cross-distribution release.
+
+v2.5.1 — shutdown reliability candidate
+Local full unittest discovery: 217 tests passed in 80.235 seconds. One further
+controller/monitor lock-contention test passed separately (3.896 seconds),
+for 218 distinct tests exercised. The inherited GitHub restricted-checkout
+fix is included. The new controller tests exercise real file locks and durable
+journal writes with simulated networking; no production namespace is modified.
+The kernel namespace lab, Qt offscreen smoke test, live OpenVPN, physical
+Fedora desktop shutdown, RPM and Arch native builds must be rerun on this
+exact version. The reported hard freeze is not diagnosed or proven fixed.

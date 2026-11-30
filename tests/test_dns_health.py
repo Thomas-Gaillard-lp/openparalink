@@ -50,7 +50,7 @@ class ProbeTests(unittest.TestCase):
  def test_timeout(self):
   with patch.object(monitor.subprocess,'run',side_effect=subprocess.TimeoutExpired('getent',4)):self.assertIsNone(monitor.run_probe(ACCOUNT,['getent'],4))
  def test_stale_session_not_published(self):
-  with patch.object(monitor,'current',side_effect=[True,False]),patch.object(monitor,'guarded_probe',return_value={'ok':True}),patch.object(monitor,'publish') as publish:
+  with tempfile.TemporaryDirectory() as tmp, patch.object(monitor,'RUN',pathlib.Path(tmp)), patch.object(monitor,'current',side_effect=[True,False]),patch.object(monitor,'guarded_probe',return_value={'ok':True}),patch.object(monitor,'publish') as publish:
    self.assertIsNone(monitor.sample(12,'Milano',('123',456),ACCOUNT));publish.assert_not_called()
  def test_summary(self):
   d=dict(dns_ok=False,https_ok=False,ip_ok=True,ok=False,ip=None,probe_uid=1000);self.assertIn('Application DNS: failed',health_summary(d));self.assertIn('IP connectivity: OK',health_summary(d));self.assertIn('not verified',health_summary({'ok':True}))

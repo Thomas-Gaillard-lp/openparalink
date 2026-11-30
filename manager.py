@@ -86,10 +86,11 @@ def validate(u,p):
 class Manager(QWidget):
     done=pyqtSignal(str,bool,str)
     network_result=pyqtSignal(object)
+    shutdown_progress=pyqtSignal(str)
     def __init__(self):
         super().__init__()
         self.setWindowIcon(vpn_icon())
-        self.setWindowTitle('Open ParaLink v2.5')
+        self.setWindowTitle('Open ParaLink v2.5.1')
         self.resize(1020,700)
         self.setMinimumSize(760,520)
         DIR.mkdir(mode=0o700,exist_ok=True)
@@ -195,7 +196,7 @@ class Manager(QWidget):
         self.sidebar_note.setObjectName('sidebarNote')
         self.sidebar_note.setWordWrap(True)
         nav.addWidget(self.sidebar_note)
-        version=QLabel('2.5')
+        version=QLabel('2.5.1')
         version.setObjectName('muted')
         nav.addWidget(version)
         self.layout.addWidget(sidebar)
@@ -409,7 +410,7 @@ class Manager(QWidget):
         self.button(h,'Diagnostics',self.diagnostics)
         self.button(h,'Application log',self.application_log)
         h.addStretch()
-        about=card(diag,'About Open ParaLink','Version 2.5 · Linux · OpenVPN TCP / UDP')
+        about=card(diag,'About Open ParaLink','Version 2.5.1 · Linux · OpenVPN TCP / UDP')
         about_text=QLabel('Independent application VPN routing. Not affiliated with Proton.\nOpen. Parallel. Private. · GPL-3.0-or-later\nSee the packaged user guide and security notes for limitations.')
         about_text.setWordWrap(True)
         about.addWidget(about_text)
@@ -448,12 +449,35 @@ class Manager(QWidget):
         if not self.serv.count():
             self.nav_group.button(1).click()
         self.done.connect(self.finished)
+        self.shutdown_progress.connect(self.status.setText)
         self.network_result.connect(self.network_finished)
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(2500)
         self.update_transport()
         self.refresh()
+        if (DIR/'shutdown-pending').exists():
+            QTimer.singleShot(0, self.warn_incomplete_shutdown)
+    def warn_incomplete_shutdown(self):
+        QMessageBox.warning(self, 'Previous shutdown not confirmed',
+            'The previous Quit manager operation did not record successful completion. '
+            'Inspect Diagnostics before reconnecting; this is not proof of a traffic leak.')
+    def record_shutdown(self, pending):
+        """User-side marker covers even a freeze before sudo is invoked."""
+        try:
+            path = DIR/'shutdown-pending'
+            if pending:
+                save_private_report(path, 'Quit requested; completion not confirmed.\n', durable=True)
+            else:
+                path.unlink(missing_ok=True)
+                fd = os.open(DIR, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        except OSError:
+            # Diagnostic storage must not obstruct secure shutdown.
+            pass
     def update_transport(self,*_,sessions=None):
         chosen=self.serv.currentText()
         sessions = self.sessions() if sessions is None else sessions
@@ -586,7 +610,7 @@ class Manager(QWidget):
         slot=self.diagnostic_slot
         def action():
             import platform
-            return 'Open ParaLink v2.5\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
+            return 'Open ParaLink v2.5.1\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
         self.work('Diagnostics',action)
     def auto_changed(self,on):
         if not on:
@@ -599,7 +623,7 @@ class Manager(QWidget):
         state=session_report(slot) if state is None else state
         return data if data and state and data['pid']==pid==state['pid'] and data['identity']==state['identity'] and data['server']==state['server'] else None
     def poll_network(self):
-        if self.network_busy or time.monotonic()<self.network_due:
+        if self.quit_pending or self.network_busy or time.monotonic()<self.network_due:
             return
         self.network_busy=True
         self.network_due=time.monotonic()+10
@@ -616,6 +640,8 @@ class Manager(QWidget):
         threading.Thread(target=task,daemon=True).start()
     def network_finished(self,result):
         self.network_busy=False
+        if self.quit_pending:
+            return
         self.network_online=bool(result and result[1])
         if result:
             signature=(result[0],result[2])
@@ -784,7 +810,7 @@ class Manager(QWidget):
         return creds
     def work(self,kind,fn):
         """Run blocking privileged operations off the Qt event loop."""
-        if self.busy:
+        if self.busy or (self.quit_pending and kind != 'Quit manager'):
             return
         self.busy=True
         for b in self.buttons:
@@ -809,7 +835,8 @@ class Manager(QWidget):
         if args and args[0]==HELPER:
             args=[args[0],'--slot',str(self.slot if slot is None else slot),*args[1:]]
         env=dict(os.environ,SUDO_ASKPASS=ASK)
-        kwargs=dict(input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,timeout=180)
+        timeout = 600 if args and args[0] == HELPER and args[-1] == 'stop-all' else 180
+        kwargs=dict(input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,timeout=timeout)
         if log:
             # No controlling TTY; all app output goes to a real file, including stderr.
             with open(log,'ab',buffering=0) as f:
@@ -961,6 +988,7 @@ class Manager(QWidget):
         self.remember.setEnabled(True)
         if kind=='Quit manager':
             if ok:
+                self.record_shutdown(False)
                 self.quit_requested=True
                 self.timer.stop()
                 self.tray.hide()
@@ -1164,9 +1192,11 @@ class Manager(QWidget):
         if QMessageBox.question(self,'Quit manager','Disconnect all isolated VPNs, close their applications and quit? Save your work first. Other applications are unaffected. Administrator authorization may be required.')!=QMessageBox.StandardButton.Yes:
             self.quit_pending=False
             return
+        self.record_shutdown(True)
         self.manual_stops.update(SLOTS)
         for r in self.recoveries.values():
             r.reset()
+        self.nav_group.button(0).click()
         self.pages.setEnabled(False)
         for p in self.performance_pages.values():
             p.stop()
@@ -1174,11 +1204,13 @@ class Manager(QWidget):
             # Wait for cancellation signals to reach the performance workers before
             # requesting global cleanup. Never use an unprivileged status cache as proof
             # that no tunnel or resident application remains.
+            self.shutdown_progress.emit('Shutdown: waiting for monitoring workers…')
             deadline=time.monotonic()+15
-            while any(p.running for p in self.performance_pages.values()):
+            while self.network_busy or any(p.running for p in self.performance_pages.values()):
                 if time.monotonic()>=deadline:
-                    raise RuntimeError('Performance monitoring has not stopped. Finish or cancel its authorization and retry Quit manager.')
+                    raise RuntimeError('Monitoring has not stopped. Finish or cancel any authorization and retry Quit manager.')
                 time.sleep(.1)
+            self.shutdown_progress.emit('Shutdown: authorization and isolated connection cleanup…')
             return self.sudo([HELPER,'stop-all'],slot=1)
         self.work('Quit manager',shutdown)
     def refresh_tray_menu(self):
@@ -1408,7 +1440,7 @@ class Manager(QWidget):
         if not pathlib.Path(path).suffix:
             path+='.json'
         try:
-            pathlib.Path(path).write_text(json.dumps({'version':'2.5','runs':runs},indent=2,allow_nan=False))
+            pathlib.Path(path).write_text(json.dumps({'version':'2.5.1','runs':runs},indent=2,allow_nan=False))
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))
     def offer_reconnect(self,slot):

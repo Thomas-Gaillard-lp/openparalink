@@ -7,7 +7,7 @@ cd -- "$(dirname -- "$0")"
 # Take a root-owned snapshot before downloading dependencies or installing helpers.
 stage=$(mktemp -d /var/tmp/vpn-apps-install.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
-for file in vpn-apps-locations vpn-apps-monitor vpn-apps-firewall vpn-appsctl uninstall-root.sh vpn_apps_performance.py vpn_apps_instances.py vpn_apps_guard.py; do
+for file in vpn-apps-locations vpn-apps-monitor vpn-apps-firewall vpn-appsctl uninstall-root.sh vpn_apps_performance.py vpn_apps_instances.py vpn_apps_guard.py vpn_apps_shutdown.py; do
  install -m 600 "$file" "$stage/$file"
 done
 cd -- "$stage"
@@ -62,11 +62,12 @@ fi
 install -D -o root -g root -m 755 vpn-apps-locations /usr/local/libexec/vpn-apps-locations
 install -D -o root -g root -m 644 vpn_apps_instances.py /usr/local/libexec/vpn_apps_instances.py
 install -D -o root -g root -m 644 vpn_apps_guard.py /usr/local/libexec/vpn_apps_guard.py
+install -D -o root -g root -m 644 vpn_apps_shutdown.py /usr/local/libexec/vpn_apps_shutdown.py
 install -D -o root -g root -m 755 vpn-apps-monitor /usr/local/libexec/vpn-apps-monitor
 install -D -o root -g root -m 755 vpn-apps-firewall /usr/local/libexec/vpn-apps-firewall
 install -D -o root -g root -m 755 vpn_apps_performance.py /usr/local/libexec/vpn-apps-performance
 install -D -o root -g root -m 755 vpn-appsctl /usr/local/sbin/vpn-appsctl
 install -D -o root -g root -m 755 uninstall-root.sh /usr/local/sbin/vpn-apps-uninstall
-if command -v restorecon >/dev/null; then restorecon /usr/local/sbin/vpn-appsctl /usr/local/sbin/vpn-apps-uninstall /usr/local/libexec/vpn-apps-{locations,monitor,firewall,performance} /usr/local/libexec/vpn_apps_instances.py /usr/local/libexec/vpn_apps_guard.py; fi
+if command -v restorecon >/dev/null; then restorecon /usr/local/sbin/vpn-appsctl /usr/local/sbin/vpn-apps-uninstall /usr/local/libexec/vpn-apps-{locations,monitor,firewall,performance} /usr/local/libexec/vpn_apps_instances.py /usr/local/libexec/vpn_apps_guard.py /usr/local/libexec/vpn_apps_shutdown.py; fi
 ln -sfnT vpn-appsctl /usr/local/sbin/openparalinkctl
 echo 'System components installed. No namespace or firewall was created by the installer.'
