@@ -7,6 +7,22 @@
 
 Open ParaLink manages independent OpenVPN connections and launches selected applications inside their respective Linux network namespaces. It is a VPN manager, not a VPN provider. You need a compatible OpenVPN profile and, where required, credentials from your own provider.
 
+## Development and AI transparency
+
+Open ParaLink started with a rather modest objective: I simply wanted to bypass my student residence's Wi-Fi restrictions to make online calls on Discord. What was supposed to be a quick workaround somehow turned into a multi-connection VPN manager with independent network namespaces, Kill Switches, native Linux packages and hundreds of automated tests. Things may have escalated slightly.
+
+Open ParaLink was developed through a human–AI collaborative process, using OpenAI's ChatGPT as the primary code-generation and development assistant.
+
+A substantial portion of the source code, automated tests, packaging infrastructure and technical documentation was generated using AI. The human maintainer defined the project's objectives, functional requirements, design direction and development priorities, while conducting real-world testing and providing feedback throughout development.
+
+Development follows an iterative process combining AI-generated implementations, code review, automated regression testing, continuous integration and practical validation on Linux systems.
+
+The use of AI does not constitute a guarantee of software quality, reliability or security. Despite the extensive testing performed during development, Open ParaLink has not undergone an independent security audit.
+
+In the interest of transparency and open-source collaboration, contributions, independent code reviews, constructive criticism and security reports are particularly welcome.
+
+All of this because I wanted to make a Discord call.
+
 ## Screenshots
 
 <p align="center"><img src="docs/screenshots/overview.png" width="880" alt="Overview showing two active VPN connections"></p>
