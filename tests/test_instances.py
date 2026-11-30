@@ -93,7 +93,15 @@ class SessionTests(unittest.TestCase):
   self.run.chmod(0o755);(self.run/'netns').chmod(0o700);(self.proc/'1202/ns').chmod(0o700);Instance(2).pidfile(self.run).chmod(0o600)
   source=pathlib.Path(__file__).resolve().parents[1]
   code='import pathlib,sys,json; from vpn_apps_instances import session_report; print(json.dumps(session_report(2,pathlib.Path(sys.argv[1]),pathlib.Path(sys.argv[2]),now=931)))'
-  r=subprocess.run(['runuser','-u','nobody','--',sys.executable,'-c',code,str(self.run),str(self.proc)],cwd=source,capture_output=True,text=True,timeout=10)
+  # Stage only the module under test in a readable, root-owned directory.
+  # The checkout may be inaccessible to nobody (e.g. GitHub runner home).
+  with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+   module_dir=pathlib.Path(tmp)
+   module_dir.chmod(0o755)
+   module=module_dir/'vpn_apps_instances.py'
+   shutil.copyfile(source/module.name,module)
+   module.chmod(0o644)
+   r=subprocess.run(['runuser','-u','nobody','--',sys.executable,'-E','-B','-c',code,str(self.run),str(self.proc)],cwd=module_dir,capture_output=True,text=True,timeout=10)
   self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(json.loads(r.stdout),self.data[2])
  def test_empty_and_active_overview_rows(self):
   self.assertEqual(connection_rows({}, {}, set(), {}, {1:'Milano'}),([],[]))
