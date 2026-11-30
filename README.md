@@ -2,10 +2,208 @@
 <h1 align="center">Open ParaLink</h1>
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
+<p align="center"><strong>Version 2.5.4 · Private beta · GPL-3.0-or-later</strong></p>
 
-**Version 2.5.2 · Private beta · GPL-3.0-or-later**
+Open ParaLink lets you use several VPN connections at the same time and choose which applications use each connection, without routing your entire computer through a single VPN.
 
-Open ParaLink manages independent OpenVPN connections and launches selected applications inside their respective Linux network namespaces. It is a VPN manager, not a VPN provider. You need a compatible OpenVPN profile and, where required, credentials from your own provider.
+[Features](#features-and-screenshots) · [Installation](#installation) · [Getting started](#getting-started) · [Security](#security-and-privacy) · [Documentation](#documentation)
+
+## How it works
+
+A conventional desktop VPN usually changes the network routes for the whole computer. Open ParaLink takes a different approach: each managed OpenVPN connection runs inside its own Linux network namespace, with independent routing, DNS configuration and a mandatory Kill Switch.
+
+When launching an application from Open ParaLink, you choose which active VPN it should use. Applications launched normally from your desktop keep using the normal host network, assuming no other system-wide VPN is active.
+
+```mermaid
+flowchart LR
+    A[Normally launched apps] --> H[Host network]
+    B[Discord] --> N1[Namespace 1] --> V1[VPN 1 · Marseille]
+    C[Chromium] --> N2[Namespace 2] --> V2[VPN 2 · Milano]
+    H --> I[Internet]
+    V1 --> I
+    V2 --> I
+```
+
+You can manage up to eight independent TCP or UDP tunnels, subject to your provider's connection limits. If a tunnel unexpectedly fails, its applications are intended to remain isolated rather than fall back to the normal connection; other tunnels can continue running.
+
+Open ParaLink is a **VPN manager, not a VPN provider**. It does not include a VPN account or servers. The current importer is designed for Proton VPN's single-server Linux OpenVPN profiles; arbitrary OpenVPN profiles and other providers are not generally qualified. See [Security and privacy](#security-and-privacy) for the limits of application isolation.
+
+## Features and screenshots
+
+### Overview — independent VPN connections
+
+<p align="center"><img src="docs/screenshots/overview.png" width="880" alt="Overview showing two active VPN connections with independent status and public IP checks"></p>
+
+Add and manage multiple VPN connections without disconnecting the others. Each connection has its own location, TCP/UDP transport, destination port, uptime and health status. Compare the direct and VPN public IP addresses, reconnect a failed tunnel, or disconnect individual connections independently.
+
+### Applications and locations
+
+| Application routing | Location management |
+|---|---|
+| [![Applications](docs/screenshots/applications.png)](docs/screenshots/applications.png) | [![Locations](docs/screenshots/locations.png)](docs/screenshots/locations.png) |
+| Register installed applications or executable files. Launch each through a chosen active VPN and optionally save a preferred location. Supported Flatpak apps can be registered through a suitable executable wrapper. | Import, rename and remove compatible `.ovpn` profiles. Compare server TCP handshake times to help choose a location. This test does not measure UDP, game or voice latency. |
+
+### Performance and settings
+
+| Performance monitoring | Settings |
+|---|---|
+| [![Performance](docs/screenshots/performance.png)](docs/screenshots/performance.png) | [![Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| Opt-in monitoring of direct and isolated connectivity, latency, jitter, loss and TCP retransmissions, with independent sessions and CSV/JSON exports. | Configure keyring credentials, desktop startup, per-location destination ports, experimental connection tuning and optional automatic recovery. The namespace Kill Switch remains mandatory. |
+
+### System tray — manage connections and running applications
+
+<p align="center"><img src="docs/screenshots/tray.png" width="180" alt="Open ParaLink v2.5.4 tray menu showing two VPNs and close actions for Discord and Deluge"></p>
+
+View the health of each connection, add a new tunnel, close tracked applications individually, disconnect all VPNs or quit the manager. The list of close actions updates as applications are launched and closed; each entry identifies the associated VPN slot. Closing a tracked application leaves its VPN and other applications running. Launch applications from the main window, where the target VPN can be selected explicitly.
+
+### Diagnostics and recovery
+
+Inspect VPN and application logs, check connection health and review network-isolation evidence. Privacy-safe diagnostic summaries are available for bug reports. If a tunnel fails unexpectedly, reconnect manually or enable bounded automatic recovery using saved credentials. A green shield represents a recent successful health check, not a continuous guarantee that every application packet is isolated.
+
+*Screenshots: Fedora KDE. The tray screenshot is from v2.5.4; the other screenshots are from v2.5.2 and retain the same main layout, but may show older dropdown styling and sidebar details. VPN public IP addresses in the Overview screenshot are redacted. The performance plot is an example of a restricted network, not a throughput or latency benchmark; missing direct ICMP replies are shown as crosses.*
+
+## Installation
+
+Download the appropriate package and its SHA-256 checksum file from [GitHub Releases](../../releases). This is a private beta: access requires a repository invitation, and packages are unsigned. Prefer a non-critical test computer or VM.
+
+### Requirements and qualification
+
+- Linux with systemd, NetworkManager, Python 3.11+ and OpenVPN 2.6+.
+- An active, administrator-approved **firewalld** configuration. UFW and standalone host nftables configurations are not currently supported. Never disable or replace your firewall just to test Open ParaLink.
+- A desktop with system tray support and administrator authorization for networking operations. KWallet or Secret Service is used for optional credential storage.
+
+| Distribution | Package | Qualification |
+|---|---|---|
+| Fedora 44+ KDE | `.rpm` or Fedora-only `.run` | v2.5.4 native RPM tested by the maintainer on Fedora 44; standalone installer built, latest runtime not separately qualified |
+| Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
+| Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
+
+The v2.5.4 regression and namespace validation passed on GitHub (252 local regression tests), and the maintainer successfully retested the updated tray/application lifecycle on Fedora. This does not certify other distributions or constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+
+### Fedora — native RPM (recommended)
+
+Open a terminal in the folder containing the package. Review dependencies before accepting the installation:
+
+```bash
+sudo dnf install --assumeno ./openparalink-2.5.4-1.fc44.noarch.rpm
+sudo dnf install ./openparalink-2.5.4-1.fc44.noarch.rpm
+```
+
+For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.5.4-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
+
+**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.5.4-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
+
+```bash
+chmod +x Open-ParaLink-v2.5.4-Installer.run
+./Open-ParaLink-v2.5.4-Installer.run
+```
+
+### Debian, Ubuntu and Linux Mint — DEB
+
+On a test system already configured for firewalld, preview the package transaction:
+
+```bash
+apt -s install ./openparalink_2.5.4-1_all.deb
+```
+
+Only if the prerequisites are met and the proposed changes are acceptable:
+
+```bash
+sudo apt install ./openparalink_2.5.4-1_all.deb
+```
+
+Linux Mint commonly uses UFW. If your system uses UFW, do not disable it or install a competing firewall; use a suitable VM for now. Firewalld is deliberately not installed automatically by the DEB package.
+
+### Arch Linux and EndeavourOS — native package
+
+On an approved firewalld-configured test system, inspect the package metadata and review the proposed installation before confirming:
+
+```bash
+pacman -Qip ./openparalink-2.5.4-1-any.pkg.tar.zst
+sudo pacman -U ./openparalink-2.5.4-1-any.pkg.tar.zst
+```
+
+See the [distribution guide](DISTRIBUTIONS.txt) for building from the PKGBUILD and the required manual cleanup before Arch package removal. Do not bypass package signature policies to install untrusted files.
+
+After installation, search for **Open ParaLink** in your application menu. Native packages also provide the `openparalink` terminal command.
+
+### Upgrading and uninstalling
+
+Save your work, close managed applications, disconnect tunnels and fully quit the manager before upgrading or removing an installation. If upgrading from a version older than 2.5.2, start from a fresh reboot without reconnecting the old managed VPN: those versions may trigger an OpenVPN DCO-related kernel lockup during shutdown. The current version deliberately disables DCO.
+
+Native packages and the standalone installer must not coexist. When migrating from the standalone installer, use its uninstaller and choose to retain profiles before installing the native package. Existing profiles, user preferences and keyring entries are normally retained. See [Quick start](docs/QUICKSTART.md) and [distribution requirements](DISTRIBUTIONS.txt) for migration and removal procedures.
+
+## Getting started
+
+### 1. Download and import an OpenVPN profile
+
+For Proton VPN, sign in to the [official configuration download page](https://account.protonvpn.com/downloads), choose an OpenVPN configuration for GNU/Linux, a single server and either TCP or UDP (IPv4, with IPv6 disabled). Download the `.ovpn` file. Choose a server available under your subscription.
+
+In Open ParaLink, go to **Locations → Import VPN location**, select the file, give the location a recognizable name and authorize the import. Repeat for additional servers. Use only profiles obtained from a trusted source; the importer intentionally rejects unsupported directives and formats. It expects a compatible single-server IPv4 TUN profile with embedded CA and `tls-crypt` material and username/password authentication.
+
+### 2. Connect to one or more VPNs
+
+Go to **Overview → + Connection**, choose a location and destination port, then select **Connect**. Use your provider's OpenVPN credentials (for Proton, the separate OpenVPN/IKEv2 username and password, not your normal Proton account password). The administrator prompt uses your Linux login authentication. Credentials can optionally be saved in the system keyring via **Settings → General → Edit credentials** and the remember option.
+
+Verify the connection health and use **Check IPs** to compare the VPN and direct public IP addresses. To add another tunnel, use **+ Connection** again. The existing connection remains active.
+
+### 3. Change the VPN port or protocol
+
+- **For one connection:** select the destination port when creating it via **+ Connection**. To change the port of an active tunnel, save work, disconnect that tunnel and create a new connection using the desired port.
+- **For a location's default port:** disconnect every connection using that location, then go to **Settings → Connection**, select the profile and click **Change profile default**. Other locations are unchanged.
+- **To switch TCP/UDP:** import a profile using the desired protocol. Changing a destination port does not change the transport protocol. Only choose ports supported by the server; TCP 443 is an example where the provider advertises it. This is not inbound port forwarding.
+
+### 4. Add an application or service
+
+Open **Applications → + Add application**. Choose an installed native application or browse for its executable (often in `/usr/bin`). Select the entry and optionally configure **VPN preference** to choose how eligible VPNs are offered when launching.
+
+Fully close any existing instances of the application, select it in the list and click **Launch selected**. Choose the active VPN when prompted. Verify the application's own public IP where possible. Repeat for additional applications, choosing different connections if desired.
+
+Simple executable wrappers can also be registered, including suitable Flatpak wrappers. Arbitrary systemd services, desktop launchers that delegate to existing instances and complex launch commands are not automatically isolated or supported as generic services. Adding an entry does not reroute an already-running program.
+
+### 5. Close an application or disconnect a VPN
+
+Right-click the tray icon and choose **Close [application] · #[slot]** to request graceful closure of a tracked launch without disconnecting its VPN. Save work beforehand. If closure cannot be confirmed, close the remaining windows normally.
+
+To stop a tunnel, use **Overview → Disconnect selected**. Intentional disconnection closes the applications in that namespace and may forcibly terminate remaining processes after a grace period; unexpected tunnel loss instead leaves applications running under the Kill Switch. Use **Disconnect all VPNs** in the tray to stop all connections, or **Quit manager** to shut them down and exit. Closing the main window normally hides it in the tray.
+
+### 6. Diagnose a problem or compare connection quality
+
+Use **Diagnostics** to select a connection and view its VPN log, application log or diagnostic summary. For support, prefer the privacy-safe summary and review it before sharing. Use **Performance** to select a connection and start an opt-in measurement session; compare sessions under similar network load. Keep advanced tuning at profile defaults unless you have a specific reason to change it.
+
+## Security and privacy
+
+Open ParaLink uses Linux network namespaces, independent nftables output guards and a dedicated shared firewalld policy to provide per-application IPv4 routing. The mandatory Kill Switch is designed to prevent direct fallback if a managed tunnel drops. IPv6 is disabled inside the managed namespaces rather than tunneled. DCO is deliberately disabled in all managed connections following an observed kernel `ovpn` lockup; this avoids the affected offload path, not all possible kernel faults.
+
+The project has **not undergone an independent security audit**. Network namespaces are not a complete desktop security boundary: traffic delegated to host desktop services, portals, IPC, external browser instances or malicious privileged software can escape the scope of the isolation mechanism. Application process observations and health indicators are advisory. Do not rely on this beta for safety-critical anonymity. Use it on networks where VPN use is authorized.
+
+There is no application telemetry or automatic upload of diagnostics. Connectivity probes intentionally contact public services (including ipify and Cloudflare) to check reachability and public IP addresses. Performance monitoring is opt-in. Credentials can be stored in KWallet or Secret Service; imported profiles and private diagnostic data remain local. The default diagnostic export uses a fixed-vocabulary summary without raw logs or identifiers. Review every report before sharing, and never publish credentials, keys or unredacted profiles.
+
+Report suspected security issues privately using the [security reporting policy](SECURITY.md). For the underlying threat model, see [SECURITY.txt](SECURITY.txt) and the [internal security review](SECURITY-REVIEW.txt).
+
+## Documentation
+
+The repository includes detailed references for users, testers and developers. Some legacy text documents retain historical version notes; use the current changelog and quick start for release-specific changes.
+
+| Reference | What it covers |
+|---|---|
+| [Quick start](docs/QUICKSTART.md) | First installation, profile import, connection and application launch, tray controls and basic troubleshooting. |
+| [User guide](USER-GUIDE.txt) | Explanation of the interface, settings, monitoring, recovery and everyday operations. |
+| [Distribution requirements](DISTRIBUTIONS.txt) | Distro-specific prerequisites, packaging, migration, firewall requirements and safe removal. |
+| [Technical README](README.txt) | Detailed architecture, operations, installation and historical technical notes. |
+| [Beta testing checklist](docs/BETA-TESTING.md) | Test procedure for beta participants, including shutdown and DCO qualification. |
+| [Live validation](LIVE-VALIDATION.txt) | Repeatable real-system verification of isolation, DNS, independent tunnels and lifecycle behaviour. |
+| [Release tests](RELEASE-TESTS.txt) | Automated regression coverage and outstanding qualification requirements. |
+| [Security model](SECURITY.txt) | Namespace guard, threat model, privacy limitations and required security testing. |
+| [Internal security review](SECURITY-REVIEW.txt) | Findings, hardening measures, trust boundaries and remaining risks; not an independent audit. |
+| [Security reporting](SECURITY.md) | How to communicate suspected vulnerabilities or incorrect isolation/termination privately. |
+| [Developer guide](DEVELOPER-GUIDE.txt) | Source structure, privileged helpers, development practices and testing. |
+| [Multi-VPN design](MULTI-VPN-DESIGN.txt) | Original architecture and design decisions for independent connection slots. |
+| [Contributing](CONTRIBUTING.md) | How to contribute changes, tests and constructive feedback. |
+| [Build and release procedure](docs/RELEASING.md) | GitHub Actions, packaging, artifact verification and release qualification. |
+| [Changelog](CHANGELOG.md) · [History](HISTORY.txt) | Recent changes and earlier development decisions, including the original implementation. |
+
+**External practical references:** the [Proton VPN configuration download portal](https://account.protonvpn.com/downloads) is the source of compatible provider profiles; the [OpenVPN 2.7 manual](https://openvpn.net/community-docs/community-articles/openvpn-2-7-manual/) is the technical reference recorded in the project history for advanced transport tuning (MTU, socket buffers and TCP_NODELAY). Neither implies endorsement by these projects or providers.
 
 ## Development and AI transparency
 
@@ -23,61 +221,6 @@ In the interest of transparency and open-source collaboration, contributions, in
 
 All of this because I wanted to make a Discord call.
 
-## Screenshots
-
-<p align="center"><img src="docs/screenshots/overview.png" width="880" alt="Overview showing two active VPN connections"></p>
-
-<p align="center"><em>Two independent connections with their connectivity status. VPN IP addresses redacted.</em></p>
-
-| Application routing | Location management |
-|---|---|
-| [![Applications](docs/screenshots/applications.png)](docs/screenshots/applications.png) | [![Locations](docs/screenshots/locations.png)](docs/screenshots/locations.png) |
-| Choose a preferred connection for each application. | Import and manage OpenVPN profiles and compare TCP handshake times. |
-
-| Performance monitoring | Settings |
-|---|---|
-| [![Performance](docs/screenshots/performance.png)](docs/screenshots/performance.png) | [![Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| Opt-in monitoring of direct and VPN connectivity. | Keyring credentials, startup and connection preferences. |
-
-<p align="center"><img src="docs/screenshots/tray.png" width="236" alt="Open ParaLink system tray menu"></p>
-<p align="center"><em>Manage connections and launch applications from the system tray.</em></p>
-
-Screenshots are from v2.5.2 on Fedora KDE. The performance plot is an example of a restricted network, not a throughput or latency benchmark; missing direct ICMP replies are shown as crosses.
-
-## Features
-
-- Up to eight independent TCP/UDP OpenVPN tunnels, subject to provider limits.
-- Per-application routing, including supported Flatpak applications.
-- Mandatory namespace output guard designed to prevent direct fallback.
-- Independent status, recovery, diagnostics, and performance monitoring.
-- Local credential storage via KWallet or Secret Service; no telemetry.
-
-## Download and install
-
-**2.5.2 reliability candidate:** DCO is deliberately disabled in all managed connections following a reported kernel `ovpn` lockup. The affected offload path is avoided, and the previously failing Discord shutdown scenario was successfully retested on Fedora 44. This is not a guarantee against all kernel or shutdown failures. Start upgrades from a freshly rebooted system without connecting an old VPN. See [shutdown qualification](docs/BETA-TESTING.md#dco-and-endpoint-routing-252).
-
-See [Releases](../../releases) and the [quick start](docs/QUICKSTART.md). Use a test machine or VM for the beta. Review the [distribution prerequisites](DISTRIBUTIONS.txt) before installing.
-
-| Target | Package | Qualification |
-|---|---|---|
-| Fedora KDE | `.run`, `.rpm` | v2.5.2 installation, migration and runtime tested by the maintainer |
-| Debian 12/13, Ubuntu 24.04+, Mint 22+ | `.deb` | GitHub build passed; desktop runtime pending |
-| Arch / EndeavourOS | `.pkg.tar.zst` | GitHub build passed; desktop runtime pending |
-
-**Firewalld is required.** Do not disable UFW or another host firewall to try this application. Use a test system already configured for firewalld, with administrator approval. No native package and standalone installer may coexist.
-
-## Documentation
-
-- [Beta quick start](docs/QUICKSTART.md) and [tester checklist](docs/BETA-TESTING.md)
-- [User guide](USER-GUIDE.txt), [developer guide](DEVELOPER-GUIDE.txt), [distribution requirements](DISTRIBUTIONS.txt)
-- [Security model](SECURITY.txt), [internal review](SECURITY-REVIEW.txt), [security reporting](SECURITY.md)
-- [Release tests](RELEASE-TESTS.txt), [live validation](LIVE-VALIDATION.txt), [changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md), [GitHub builds and release procedure](docs/RELEASING.md)
-
-## Security and privacy
-
-The project has not undergone an independent security audit. Namespace protection does not cover traffic delegated to host desktop services, already-running external instances or malicious privileged software. Do not rely on this beta for safety-critical anonymity. Connectivity probes intentionally contact public services; performance monitoring is opt-in. Diagnostic sharing defaults to a fixed-vocabulary summary without raw logs or identifiers. Review before sharing.
-
 ## Licence
 
-GNU General Public License version 3 or later. See [LICENSE](LICENSE). Open ParaLink is independent of VPN providers.
+Open ParaLink is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE). Open ParaLink is independent of VPN providers and is not affiliated with Proton VPN.
