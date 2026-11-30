@@ -347,74 +347,247 @@ def _ns_key(path):
     return st.st_dev, st.st_ino
 
 
-def _launch_process(proc, uid, tokens, namespace_keys, *, strict, host=None):
-    """Return a visible launch identity, or None. Never use executable names."""
+def _session_stat(proc):
+    fields = (proc/'stat').read_text().rsplit(')', 1)[1].split()
+    return fields[0], int(fields[3]), fields[19]
+
+
+def _direct_child(proc, pid):
+    return int((proc/'stat').read_text().rsplit(')', 1)[1].split()[1]) == pid
+
+
+def _same_uid(proc, uid):
+    fields = next(line for line in (proc/'status').read_text().splitlines()
+                  if line.startswith('Uid:')).split()[1:]
+    return len(fields) == 4 and all(int(v) == uid for v in fields)
+
+
+def _record_dir(run, uid, *, create=False):
+    """Only root may create or replace launch identity records."""
+    import os
+    base = run/'vpn-apps-launches'
+    for directory in (base, base/str(uid)):
+        if create:
+            try:
+                directory.mkdir(mode=0o755)
+                directory.chmod(0o755)
+            except FileExistsError:
+                pass
+        st = directory.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            raise ValueError('Unsafe launch registry directory')
+    return base/str(uid)
+
+
+def _read_launch(token, slot, uid, run):
+    if not valid_launch_id(token) or type(slot) is not int or slot not in SLOTS or type(uid) is not int or uid <= 0:
+        raise ValueError('Invalid application launch identity')
+    path = _record_dir(run, uid)/(token+'.json')
+    d = _public_json(path)
+    if (set(d) != {'slot','uid','pid','start','namespace'} or d['slot'] != slot or d['uid'] != uid
+            or type(d['pid']) is not int or d['pid'] <= 1
+            or not isinstance(d['start'], str) or not d['start'].isdigit()
+            or not isinstance(d['namespace'], list) or len(d['namespace']) != 2
+            or any(type(v) is not int or v < 0 for v in d['namespace'])):
+        raise ValueError('Invalid launch registry record')
+    return d
+
+
+def _anchor_alive(record, proc_root, *, strict):
+    proc = proc_root/str(record['pid'])
     try:
-        if not strict and proc.stat().st_uid != uid:
-            return None
-        uids = next(line for line in (proc/'status').read_text().splitlines()
-                    if line.startswith('Uid:')).split()[1:]
-        if len(uids) != 4 or any(int(u) != uid for u in uids):
-            return None
-        # Bounded read; do not log arbitrary application environment variables.
-        with (proc/'environ').open('rb') as env:
-            fields = env.read(1024 * 1024).split(b'\0')[:-1]
-        prefix = (LAUNCH_ENV+'=').encode('ascii')
-        markers = [f[len(prefix):] for f in fields if f.startswith(prefix)]
-        if len(markers) != 1:
-            return None
-        token = markers[0].decode('ascii')
-        slot = tokens.get(token)
-        if slot is None or slot not in namespace_keys:
-            return None
-        expected = namespace_keys[slot]
+        state, sid, start = _session_stat(proc)
+        if state in ('Z','X') or sid != record['pid'] or start != record['start'] or not _same_uid(proc, record['uid']):
+            return False
         try:
             actual = _ns_key(proc/'ns/net')
         except PermissionError:
-            # UI visibility is not authorization. Root must verify the namespace.
+            # Unprivileged UI visibility is not authority to signal.
             if strict:
-                return None
+                raise
         else:
-            if actual == host or (expected is not None and actual != expected) or (strict and expected is None):
-                return None
-        fields = (proc/'stat').read_text().rsplit(')', 1)[1].split()
-        if fields[0] in ('Z','X'):
-            return None
-        return token, fields[19]
-    except (OSError, ValueError, UnicodeError, StopIteration, IndexError):
-        return None
+            if actual != tuple(record['namespace']):
+                return False
+        return True
+    except (FileNotFoundError, ProcessLookupError):
+        return False
 
 
 def tracked_launches(tokens, uid, *, run=pathlib.Path('/run'), proc_root=pathlib.Path('/proc'), strict=False):
-    """One read-only scan of same-user processes; root mode requires exact netns."""
-    tokens = {t:s for t,s in tokens.items() if valid_launch_id(t) and s in SLOTS}
-    if not tokens:
-        return []
-    keys = {}
-    host = _ns_key(proc_root/'self/ns/net')
-    for slot in set(tokens.values()):
-        try:
-            key = _ns_key(Instance(slot).namespace(run))
-            if key != host:
-                keys[slot] = key
-        except PermissionError:
-            # Some desktop users cannot stat the root-owned namespace handle.
-            # Show only a marker-based hint; the privileged action still requires
-            # an exact namespace match and refuses direct or other-slot processes.
-            if not strict:
-                keys[slot] = None
-        except OSError:
-            continue
-    if not keys:
-        return []
+    """Read trusted records for launches made by this manager, not process names.
+
+    The supervisor stays alive until its adopted descendants have exited. A
+    denied namespace read is only a UI hint; root checks it again on close.
+    """
     matches = []
-    for proc in proc_root.iterdir():
-        if not proc.name.isdecimal() or int(proc.name) <= 1:
+    for token, slot in tokens.items():
+        try:
+            d = _read_launch(token, slot, uid, run)
+            try:
+                if _ns_key(Instance(slot).namespace(run)) != tuple(d['namespace']):
+                    continue
+            except PermissionError:
+                if strict:
+                    continue
+            if tuple(d['namespace']) == _ns_key(proc_root/'self/ns/net'):
+                continue
+            if _anchor_alive(d, proc_root, strict=strict):
+                matches.append((token, d['pid'], d['start']))
+        except (OSError, ValueError, TypeError, KeyError, IndexError, StopIteration):
             continue
-        match = _launch_process(proc, uid, tokens, keys, strict=strict, host=host)
-        if match:
-            matches.append((match[0], int(proc.name), match[1]))
     return matches
+
+
+def _session_members(record, proc_root):
+    """Observe the whole original session, including sandboxed descendants.
+
+    Only exact-namespace, same-UID direct/adopted children may be signalled. All other live
+    members count against successful closure. Never send a process-group signal.
+    """
+    members = []
+    for proc in proc_root.iterdir():
+        if not proc.name.isdecimal() or int(proc.name) <= 1 or int(proc.name) == record['pid']:
+            continue
+        try:
+            state, sid, start = _session_stat(proc)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if sid != record['pid'] or state in ('Z','X'):
+            continue
+        try:
+            allowed = (_direct_child(proc, record['pid']) and _same_uid(proc, record['uid'])
+                       and _ns_key(proc/'ns/net') == tuple(record['namespace']))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except (OSError, ValueError, StopIteration):
+            allowed = False
+        members.append((int(proc.name), start, allowed))
+    return members
+
+
+def _prune_records(directory, uid, proc_root):
+    """Bound the volatile registry; never replace a live identity."""
+    for path in directory.glob('*.json'):
+        try:
+            d = _public_json(path)
+            d = _read_launch(path.stem, d['slot'], uid, directory.parent.parent)
+            if not _anchor_alive(d, proc_root, strict=True):
+                path.unlink()
+                path.with_suffix('.done').unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
+            # Do not silently discard records that cannot be inspected.
+            continue
+    if sum(1 for _ in directory.iterdir()) >= 2048:
+        raise RuntimeError('Application launch registry is full; close existing applications first.')
+
+
+def _spawn_session(slot, token, uid, exe, env_args, *, run=pathlib.Path('/run'), proc_root=pathlib.Path('/proc')):
+    """Root launcher already entered the verified slot; child runs only as caller.
+
+    A pipe prevents execution until the parent has recorded the session leader's
+    identity. The unprivileged supervisor is a subreaper, so exec wrappers and
+    orphaned browser descendants do not invalidate the original launch record.
+    """
+    import os, pwd, select, subprocess, sys
+    if not valid_launch_id(token) or type(uid) is not int or uid <= 0:
+        raise ValueError('Invalid tracked launch')
+    if not os.path.isabs(exe) or not os.path.isfile(exe) or not os.access(exe,os.X_OK):
+        raise ValueError('Invalid application executable')
+    account = pwd.getpwuid(uid)
+    try:
+        if uid == pwd.getpwnam('nm-openvpn').pw_uid:
+            raise ValueError('VPN service account cannot launch applications')
+    except KeyError:
+        pass
+    expected = _ns_key(Instance(slot).namespace(run))
+    if expected != _ns_key(proc_root/'self/ns/net') or expected == _ns_key(proc_root/'1/ns/net'):
+        raise RuntimeError('Launcher is not inside the expected VPN namespace')
+    directory = _record_dir(run, uid, create=True)
+    _prune_records(directory, uid, proc_root)
+    path = directory/(token+'.json')
+    if path.exists() or path.is_symlink():
+        raise ValueError('Launch identity already exists')
+    allowed = {'DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_SESSION_TYPE','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS'}
+    env = {'PATH':'/usr/bin:/bin', 'HOME':account.pw_dir, 'USER':account.pw_name,
+           'LOGNAME':account.pw_name, 'SHELL':account.pw_shell, 'LC_ALL':'C.UTF-8', LAUNCH_ENV:token}
+    for item in env_args:
+        key, sep, value = item.partition('=')
+        if not sep or key not in allowed:
+            raise ValueError('Unsupported launch environment variable')
+        env[key] = value
+    completion = path.with_suffix('.done')
+    done_fd = os.open(completion, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600)
+    os.fchmod(done_fd,0o644)
+    gate_r, gate_w = os.pipe()
+    ack_r, ack_w = os.pipe()
+    child = None
+    try:
+        child = subprocess.Popen(['/usr/bin/python3','-I','-S',str(pathlib.Path(__file__).resolve()),
+                                  'launch-anchor',str(gate_r),str(ack_w),str(done_fd),exe],
+                                 user=uid, group=account.pw_gid,
+                                 extra_groups=os.getgrouplist(account.pw_name, account.pw_gid),
+                                 start_new_session=True, pass_fds=(gate_r,ack_w,done_fd),
+                                 stdin=subprocess.DEVNULL, env=env, cwd=account.pw_dir if os.path.isdir(account.pw_dir) else '/')
+        os.close(done_fd); done_fd = -1
+        os.close(gate_r); gate_r = -1
+        os.close(ack_w); ack_w = -1
+        proc = proc_root/str(child.pid)
+        state, sid, start = _session_stat(proc)
+        record = {'slot':slot,'uid':uid,'pid':child.pid,'start':start,'namespace':list(expected)}
+        if not _anchor_alive(record, proc_root, strict=True):
+            raise RuntimeError('Unable to verify application session before launch')
+        fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd,'w') as stream:
+            json.dump(record,stream); stream.flush(); os.fchmod(stream.fileno(),0o644)
+        os.write(gate_w,b'1')
+        os.close(gate_w); gate_w = -1
+        if not select.select([ack_r],[],[],10)[0] or os.read(ack_r,1) != b'1':
+            raise RuntimeError('Application launch could not be confirmed; check application log.')
+        return child  # The privileged CLI exits; tests can reap their disposable child.
+    finally:
+        for fd in (gate_r,gate_w,ack_r,ack_w,done_fd):
+            if fd >= 0:
+                os.close(fd)
+        if not path.exists():
+            completion.unlink(missing_ok=True)
+
+
+def _launch_anchor(gate, ack, done, exe):
+    """Unprivileged session leader; no root supervisor or group-wide signals."""
+    import ctypes, os, subprocess
+    if os.geteuid() == 0 or os.getuid() != os.geteuid() or os.getsid(0) != os.getpid():
+        raise RuntimeError('Invalid application supervisor credentials or session')
+    # PR_SET_CHILD_SUBREAPER: adopted orphan grandchildren remain waitable even
+    # if their original launcher exits or a browser creates sandbox namespaces.
+    if ctypes.CDLL(None,use_errno=True).prctl(36,1,0,0,0) != 0:
+        raise OSError(ctypes.get_errno(),'Unable to enable application subreaper')
+    try:
+        if os.read(gate,1) != b'1':
+            raise RuntimeError('Application launch was not authorized')
+    finally:
+        os.close(gate)
+    # The application never inherits the handshake or controller lock.
+    try:
+        subprocess.Popen([exe],stdin=subprocess.DEVNULL,close_fds=True)
+        os.write(ack,b'1')
+    finally:
+        os.close(ack)
+    while True:
+        try:
+            os.waitpid(-1,0)
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            os.write(done,b'complete\n')
+            os.close(done)
+            return
+
+
+def _completed_launch(run, uid, token):
+    path = _record_dir(run,uid)/(token+'.done')
+    st = path.lstat()
+    return (stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
+            and st.st_size == 9 and path.read_bytes() == b'complete\n')
 
 
 def _signal_as_caller(fd, uid):
@@ -438,7 +611,7 @@ def _signal_as_caller(fd, uid):
 
 
 def close_tracked_launch(name, token, uid, *, grace=10, run=pathlib.Path('/run'), proc_root=pathlib.Path('/proc')):
-    """Request graceful closure of one marked launch, without stopping its VPN.
+    """Request graceful closure of one recorded launch, without stopping its VPN.
 
     Caller holds the controller lock and verified the namespace ownership marker.
     Never signal by process name, never use a group-wide signal or SIGKILL.
@@ -457,35 +630,49 @@ def close_tracked_launch(name, token, uid, *, grace=10, run=pathlib.Path('/run')
     expected = _ns_key(namespace)
     if expected == _ns_key(proc_root/'self/ns/net'):
         raise RuntimeError('Refusing to signal host namespace processes')
+    record = _read_launch(token, slot, uid, run)
+    if tuple(record['namespace']) != expected or not _anchor_alive(record, proc_root, strict=True):
+        raise RuntimeError('No verified isolated application session remains. Closure was not confirmed.')
     sent = set()
     deadline = time.monotonic() + grace
     while True:
         if _ns_key(namespace) != expected:
             raise RuntimeError('Namespace changed during application closure')
-        matches = tracked_launches({token:slot}, uid, run=run, proc_root=proc_root, strict=True)
-        if not matches:
-            if not sent:
-                raise RuntimeError('No verified isolated process for this launch remains. Close the application normally if needed.')
+        alive = _anchor_alive(record, proc_root, strict=True)
+        members = _session_members(record, proc_root)
+        if not alive:
+            if members or not sent or not _completed_launch(run,uid,token):
+                raise RuntimeError('Application session identity was lost; closure was not confirmed.')
             return
-        for _, pid, identity in matches:
-            if (pid,identity) in sent:
+        # Signal the main/adopted children in the exact managed namespace first.
+        # Let the browser close its sandboxed descendants naturally; the
+        # subreaper remains until they exit, including detached descendants.
+        for pid, identity, allowed in members:
+            if not allowed or (pid,identity) in sent:
                 continue
             try:
                 fd = os.pidfd_open(pid)
             except ProcessLookupError:
                 continue
             try:
-                # Revalidate identity, marker, UID and namespace after acquiring pidfd.
-                if _ns_key(namespace) != expected:
-                    raise RuntimeError('Namespace changed during application closure')
-                if _launch_process(proc_root/str(pid), uid, {token:slot}, {slot:expected}, strict=True) != (token,identity):
+                if _ns_key(namespace) != expected or not _anchor_alive(record, proc_root, strict=True):
+                    raise RuntimeError('Application session changed during closure')
+                proc = proc_root/str(pid)
+                try:
+                    state,sid,start = _session_stat(proc)
+                    valid = (state not in ('Z','X') and sid == record['pid'] and start == identity
+                             and _direct_child(proc, record['pid']) and _same_uid(proc, uid)
+                             and _ns_key(proc/'ns/net') == expected)
+                except (OSError, ValueError, IndexError, StopIteration):
+                    valid = False
+                if not valid:
                     continue
                 _signal_as_caller(fd, uid)
                 sent.add((pid,identity))
             finally:
                 os.close(fd)
         if time.monotonic() >= deadline:
-            raise RuntimeError('Some tracked processes did not exit. Close the application normally; the VPN was left running.')
+            raise RuntimeError('Application closure was not confirmed. Close remaining windows normally; the VPN was left running.')
         time.sleep(.15)
 
 
@@ -494,6 +681,18 @@ def privileged_main():
     import os
     import sys
 
+    if len(sys.argv) == 6 and sys.argv[1] == 'launch-anchor':
+        try:
+            _launch_anchor(int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),sys.argv[5])
+        except (OSError, ValueError, RuntimeError) as error:
+            sys.exit(str(error))
+        return
+    if os.geteuid() == 0 and len(sys.argv) >= 6 and sys.argv[1] == 'launch-session':
+        try:
+            _spawn_session(parse_slot(sys.argv[2]).slot,sys.argv[3],int(sys.argv[4]),sys.argv[5],sys.argv[6:])
+        except (OSError, ValueError, RuntimeError, LookupError) as error:
+            sys.exit(str(error))
+        return
     if os.geteuid() == 0 and len(sys.argv) == 5 and sys.argv[1] == 'close-launch':
         try:
             close_tracked_launch(sys.argv[2], sys.argv[3], int(sys.argv[4]))

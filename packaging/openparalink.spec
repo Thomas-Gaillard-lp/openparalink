@@ -1,6 +1,6 @@
 Name:           openparalink
 Conflicts:      vpn-applications
-Version:        2.5.3
+Version:        2.5.4
 Release:        1%{?dist}
 Summary:        Open-source parallel VPN manager for Linux
 License:        GPL-3.0-or-later

@@ -273,11 +273,12 @@ if [[ $1 == launch || $1 == launch-for ]]; then
  shift 2
  env_args=()
  launch_id_seen=0
+ launch_token=""
  for arg in "$@"; do
   case "$arg" in
    OPENPARALINK_LAUNCH_ID=*)
     [[ $launch_id_seen == 0 && ${arg#*=} =~ ^[0-9a-f]{32}$ ]] || { echo 'Invalid launch identity'; exit 2; }
-    launch_id_seen=1; env_args+=("$arg");;
+    launch_id_seen=1; launch_token=${arg#*=};;
    DISPLAY=*|WAYLAND_DISPLAY=*|XAUTHORITY=*|XDG_SESSION_TYPE=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*) env_args+=("$arg");;
    *) echo 'Unsupported application environment variable.'; exit 1;;
   esac
@@ -308,6 +309,12 @@ PY_CHECK
  # An existing chain name is not proof of a functioning Kill Switch.
  ip netns exec "$ns" nft -n list chain inet vpn_guard output |
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)" || exit 1
+ # Tracked launch: root records a verified session before allowing application
+ # execution. The session supervisor and all applications run as the sudo caller.
+ if [[ -n $launch_token ]]; then
+  exec ip netns exec "$ns" /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py launch-session "$slot" "$launch_token" "$SUDO_UID" "$exe" "${env_args[@]}"
+ fi
+ # Legacy CLI launches without a token retain the original untracked path.
  # Hold the lock until namespace entry; close it in the unprivileged launcher.
  exec ip netns exec "$ns" runuser -u "$caller" -- /usr/bin/env "${env_args[@]}" /bin/bash -c 'exec 9>&-; exec /usr/bin/setsid -f "$@"' bash "$exe"
 fi

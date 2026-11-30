@@ -106,3 +106,24 @@ environment (PyQt6 unavailable; network namespace creation denied).
 Actual Fedora desktop rendering and application closure remain unqualified.
 No independent security audit. Launch tracking is manager-session-local and
 requires observable inherited markers. No host routing, DCO or guard changes.
+
+v2.5.4 — verified application session lifecycle candidate
+Local full regression suite: 252/252 passed. Actual Linux subprocess tests
+exercise credential dropping, registration before exec, a markerless orphan
+adopted by the subreaper, and completion after its child exits. Namespace
+identity is simulated for the local registration test. Synthetic process-table
+fixtures cover sandbox descendants, foreign namespaces, PID reuse, abrupt
+supervisor loss, immutable metadata, incomplete closure, and refusal to signal
+outside the original namespace. The original controller network fixtures are
+unchanged except for the new tracked-launch dispatch. The revised real netns
+lab remains pending GitHub Actions (unshare -n denied locally). Actual Chromium
+and other desktop application closure require Fedora runtime testing; PyQt6
+unavailable in this environment. No independent audit. The existing DCO
+workaround, endpoint route policy, and nftables guard are unchanged.
+The tracked launcher drops directly to the caller's UID/GID and groups; it
+no longer uses runuser/PAM for tracked launches. Desktop integration and
+application-specific session requirements therefore require runtime validation.
+Final DEB and standalone installer built and extracted; lifecycle helper
+matched source in both, standalone controller matched source, native controller
+syntax and DCO option checked. Arch source build kit generated; no native
+RPM/Arch binary or package installation performed locally. Workflow YAML parsed.

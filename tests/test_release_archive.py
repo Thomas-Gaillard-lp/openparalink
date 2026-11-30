@@ -19,6 +19,6 @@ class ArchiveTests(unittest.TestCase):
             with tarfile.open(a) as archive:
                 names = archive.getnames()
                 for name in ('LICENSE', 'manager.py', 'vpn_apps_report.py', '.github/workflows/ci.yml', 'packaging/PKGBUILD'):
-                    self.assertIn('openparalink-v2.5.3/'+name, names)
+                    self.assertIn('openparalink-v2.5.4/'+name, names)
                 self.assertFalse(any('__pycache__' in name or '/.git/' in name or name.endswith(('.ovpn','.deb','.rpm')) for name in names))
-                self.assertEqual(archive.getmember('openparalink-v2.5.3/vpn-appsctl').mode, 0o755)
+                self.assertEqual(archive.getmember('openparalink-v2.5.4/vpn-appsctl').mode, 0o755)

@@ -1,4 +1,4 @@
-Open ParaLink v2.5.3 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
+Open ParaLink v2.5.4 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
 Development candidate: Fedora standalone installer; Debian/Ubuntu/Mint and Arch native packaging targets. See DISTRIBUTIONS.txt before installation.
 
 QUICK START / UPGRADE (FEDORA STANDALONE)
@@ -10,7 +10,7 @@ QUICK START / UPGRADE (FEDORA STANDALONE)
    Disconnect any global NetworkManager VPN. Keep private backups of /etc/vpn-apps,
    /etc/vpn-apps-locations.json and ~/.config/vpn-apps if desired. Preserve their
    permissions and never share credentials or private keys.
-2. Extract the ZIP and open Open-ParaLink-v2.5.3-Installer.run as your normal
+2. Extract the ZIP and open Open-ParaLink-v2.5.4-Installer.run as your normal
    desktop user. If necessary mark it executable in Dolphin properties. Authorize
    the local installer through Polkit. Existing locations, KWallet credentials,
    application list, app preferences and profile tuning are retained. The installer
@@ -183,3 +183,9 @@ If shutdown fails with system responsiveness problems, stop testing, preserve
 reboot. Do not keep retrying a failed kernel operation. DCO avoidance is a targeted
 workaround, not proof that all kernel lockups are fixed. Userspace encryption can
 increase CPU usage or reduce maximum throughput. No performance claim is made.
+
+V2.5.4 — Tray lifecycle tracking uses root-owned volatile session records and an
+unprivileged subreaper. Environment markers are supplemental. Only verified
+main/adopted children in the original namespace receive SIGTERM. Sandbox
+children are allowed to exit naturally. Unconfirmed closure is reported as
+such. No change to VPN transport or firewall configuration.

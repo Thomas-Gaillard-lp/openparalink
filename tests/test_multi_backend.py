@@ -58,6 +58,8 @@ if cmd=='ip':
    if s.get('fail_server') and s['fail_server'] in pathlib.Path(arg('--config')).read_text():
     pathlib.Path(arg('--log')).write_text('AUTH_FAILED\n');done()
    s['nextpid']+=1;pid=s['nextpid'];create_process(n,pid,'/usr/sbin/openvpn');s['ns'][n]['vpn_pid']=pid;s['ns'][n]['config']=pathlib.Path(arg('--config')).read_text();pathlib.Path(arg('--writepid')).write_text(str(pid)+'\n');pathlib.Path(arg('--log')).write_text('Initialization Sequence Completed\n');done()
+  if sub[0]=='/usr/bin/python3' and 'launch-session' in sub:
+   index=sub.index('launch-session');exe=sub[index+4];s['nextpid']+=1;pid=s['nextpid'];create_process(n,pid,exe);s['launches'].append([n,exe,pid]);done()
   if sub[0]=='runuser':
    s['nextpid']+=1;pid=s['nextpid'];create_process(n,pid,sub[-1]);s['launches'].append([n,sub[-1],pid]);done()
  done()

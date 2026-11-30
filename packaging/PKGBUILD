@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 pkgname=openparalink
-pkgver=2.5.3
+pkgver=2.5.4
 pkgrel=1
 pkgdesc='Open-source parallel VPN manager for Linux (development beta)'
 arch=('any')

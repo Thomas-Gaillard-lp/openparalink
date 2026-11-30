@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.4 — Application lifecycle tracking
+
+- Record the actual launch session before executing applications; use an unprivileged subreaper to track orphaned descendants even if the environment marker disappears.
+- Graceful tray closure targets verified main or adopted children in the original VPN namespace, with caller-credential PID-file-descriptor signalling. No group signals or direct sandbox-process signals.
+- Require supervisor completion and absence of live session members before confirming closure. Preserve VPN connections and existing DCO and firewall protections.
+- Add actual markerless orphan-adoption tests and extend the real namespace lab.
+
 ## 2.5.3 — Tray and selector usability
 
 - Remove tray shortcuts that depend on the main window selection, including launch shortcuts. Keep connection status, new connection, disconnect all and quit.

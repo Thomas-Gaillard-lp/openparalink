@@ -53,9 +53,13 @@ verify the target and inspect process and application logs.
 privacy-safe summary box to inspect raw data. Copy and save use the visible
 version. Reports save with mode 0600. Review before sharing.
 
-V2.5.3 TRAY CONTROLS
+V2.5.4 TRAY CONTROLS
 Launch from the Applications page, not the tray. The tray offers Close actions
-for visible application launches in the current manager session, identified by
-VPN slot. Save work before closing. The action requests graceful termination
-and does not disconnect the VPN or use SIGKILL. Applications that reuse an
-external instance or do not expose the launch marker may not be listed.
+for verified launches in the current manager session, identified by VPN slot.
+The root-owned launch record and unprivileged session supervisor retain
+identity even if the application removes its environment marker. Save work
+before closing. The action requests SIGTERM only for verified same-user main
+or adopted children inside the VPN namespace; sandbox children are allowed to
+exit naturally. The VPN stays connected. If closure cannot be confirmed,
+close remaining windows normally. Applications delegated to external processes
+or creating unrelated sessions may still require manual closure.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Selective tray closure without changing real networking."""
 import ast
+import json
 import os
 import pathlib
 import pwd
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from vpn_apps_instances import (Instance, LAUNCH_ENV, tracked_launches,
-    close_tracked_launch, tray_close_rows, valid_launch_id, _signal_as_caller)
+    close_tracked_launch, tray_close_rows, valid_launch_id, _signal_as_caller, _record_dir, _ns_key)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TOKEN = 'a'*32
@@ -28,49 +29,68 @@ class LaunchTests(unittest.TestCase):
         (self.run/'netns').mkdir()
         for slot in (1,2):
             Instance(slot).namespace(self.run).touch()
+        self.sandbox = self.run/'sandbox'; self.sandbox.touch()
         self.uid = pwd.getpwnam('nobody').pw_uid
+        self.anchor = self.process(100, sid=100, parent=1)
+        self.record = self.write_record(TOKEN,1,100)
 
-    def process(self, pid, slot=1, token=TOKEN, uid=None, state='S', duplicate=False):
+    def process(self, pid, slot=1, uid=None, state='S', sid=100, parent=100, start='12345'):
         uid=self.uid if uid is None else uid
         p=self.proc/str(pid)
         (p/'ns').mkdir(parents=True)
-        target=Instance(slot).namespace(self.run) if slot else self.proc/'self/ns/net'
+        target=(Instance(slot).namespace(self.run) if slot in (1,2) else
+                self.proc/'self/ns/net' if slot==0 else self.sandbox)
         os.link(target,p/'ns/net')
         p.joinpath('status').write_text('Uid:\t'+('\t'.join([str(uid)]*4))+'\n')
-        p.joinpath('stat').write_text(f'{pid} (app) '+ ' '.join([state]+['0']*18+['12345']))
-        raw=f'OTHER=x\0{LAUNCH_ENV}={token}\0'
-        if duplicate:
-            raw+=f'{LAUNCH_ENV}={OTHER}\0'
-        p.joinpath('environ').write_bytes(raw.encode())
+        self.setstat(p,state,sid,parent,start)
+        p.joinpath('environ').write_bytes(b'OTHER=x\0') # deliberately no launch marker
         os.chown(p,uid,-1)
         return p
+
+    def setstat(self,p,state='S',sid=100,parent=100,start='12345'):
+        p.joinpath('stat').write_text(f'{p.name} (app) '+ ' '.join([state,str(parent),str(sid),str(sid)]+['0']*15+[start]))
+
+    def write_record(self,token,slot,pid):
+        directory=_record_dir(self.run,self.uid,create=True)
+        path=directory/(token+'.json')
+        path.write_text(json.dumps(dict(slot=slot,uid=self.uid,pid=pid,start='12345',namespace=list(_ns_key(Instance(slot).namespace(self.run))))))
+        path.chmod(0o644)
+        path.with_suffix('.done').touch(mode=0o644)
+        return path
 
     def matches(self, **kw):
         return tracked_launches({TOKEN:1}, self.uid, run=self.run,proc_root=self.proc,strict=kw.pop('strict',True),**kw)
 
-    def test_exact_token_uid_and_namespace(self):
-        self.process(100); self.process(101,2); self.process(102,0)
-        self.process(103,token=OTHER); self.process(104,uid=0)
-        self.process(105,token=TOKEN+'x'); self.process(106,duplicate=True)
-        self.process(107,state='Z')
+    def close(self,**kw):
+        return close_tracked_launch('vpn-apps',TOKEN,self.uid,run=self.run,proc_root=self.proc,**kw)
+
+    def test_markerless_application_is_discovered_from_record(self):
+        self.process(101)
         self.assertEqual(self.matches(), [(TOKEN,100,'12345')])
 
+    def test_root_owned_record_and_directory_required(self):
+        self.record.chmod(0o666); self.assertEqual(self.matches(),[])
+        self.record.chmod(0o644); self.record.parent.chmod(0o777)
+        self.assertEqual(self.matches(),[])
+
+    def test_symlink_record_rejected(self):
+        original=self.record.with_suffix('.orig'); self.record.rename(original)
+        self.record.symlink_to(original); self.assertEqual(self.matches(),[])
+
     def test_mixed_uid_rejected(self):
-        p=self.process(100)
-        p.joinpath('status').write_text(f'Uid: {self.uid} {self.uid} 0 {self.uid}\n')
+        self.anchor.joinpath('status').write_text(f'Uid: {self.uid} {self.uid} 0 {self.uid}\n')
         self.assertEqual(self.matches(),[])
 
     def test_unreadable_namespace_ui_hint_not_authority(self):
-        p=self.process(100); original=pathlib.Path.stat
+        original=pathlib.Path.stat
         def restricted(path,*args,**kwargs):
-            if path==p/'ns/net': raise PermissionError()
+            if path==self.anchor/'ns/net': raise PermissionError()
             return original(path,*args,**kwargs)
         with patch.object(pathlib.Path,'stat',restricted):
             self.assertEqual(self.matches(strict=False),[(TOKEN,100,'12345')])
             self.assertEqual(self.matches(),[])
 
-    def test_unreadable_handle_does_not_hide_launch_or_authorize_host(self):
-        self.process(100); self.process(101,0)
+    def test_unreadable_handle_is_only_ui_hint(self):
         original=pathlib.Path.stat
         def restricted(path,*args,**kwargs):
             if path==Instance(1).namespace(self.run): raise PermissionError()
@@ -81,40 +101,61 @@ class LaunchTests(unittest.TestCase):
 
     def test_host_alias_rejected(self):
         n=Instance(1).namespace(self.run); n.unlink(); os.link(self.proc/'self/ns/net',n)
-        with self.assertRaisesRegex(RuntimeError,'host namespace'):
-            close_tracked_launch('vpn-apps',TOKEN,self.uid,run=self.run,proc_root=self.proc)
+        with self.assertRaisesRegex(RuntimeError,'host namespace'): self.close()
 
-    def test_only_exact_launch_is_signalled(self):
-        p=self.process(100); self.process(101,2); self.process(102,0); self.process(103,token=OTHER)
+    def test_only_main_then_adopted_child_is_signalled(self):
+        main=self.process(101); adopted=self.process(102,parent=101)
+        self.process(103,2,sid=103,parent=1); self.process(104,0,sid=104,parent=1)
+        self.process(105,sid=105,parent=1)
+        nested=self.process(106,3,parent=101)
         def close(fd,uid):
             self.assertEqual(uid,self.uid)
-            p.joinpath('stat').write_text('100 (app) '+' '.join(['Z']+['0']*18+['12345']))
-        with patch('os.pidfd_open',return_value=9) as pidfd, patch('os.close'), patch('vpn_apps_instances._signal_as_caller',side_effect=close) as send:
-            close_tracked_launch('vpn-apps',TOKEN,self.uid,run=self.run,proc_root=self.proc)
-        pidfd.assert_called_once_with(100); send.assert_called_once_with(9,self.uid)
+            if fd==101:
+                self.setstat(main,'Z'); self.setstat(adopted,parent=100); self.setstat(nested,'Z')
+            else:
+                self.assertEqual(fd,102); self.setstat(adopted,'Z'); self.setstat(self.anchor,'Z',parent=1)
+                self.record.with_suffix('.done').write_bytes(b'complete\n')
+        with patch('os.pidfd_open',side_effect=lambda pid:pid) as pidfd, patch('os.close'), patch('vpn_apps_instances._signal_as_caller',side_effect=close) as send:
+            self.close()
+        self.assertEqual([x.args[0] for x in pidfd.call_args_list],[101,102])
+        self.assertEqual(send.call_count,2)
 
     def test_pid_reuse_after_pidfd_open_is_not_signalled(self):
-        p=self.process(100)
+        main=self.process(101)
         def replace(pid):
-            p.joinpath('stat').write_text('100 (app) '+' '.join(['S']+['0']*18+['99999']))
-            return 9
+            self.setstat(main,start='99999'); return 9
         with patch('os.pidfd_open',side_effect=replace),patch('os.close'),patch('vpn_apps_instances._signal_as_caller') as send:
-            with self.assertRaises(RuntimeError):
-                close_tracked_launch('vpn-apps',TOKEN,self.uid,grace=0,run=self.run,proc_root=self.proc)
+            with self.assertRaisesRegex(RuntimeError,'not confirmed'): self.close(grace=0)
         send.assert_not_called()
 
-    def test_no_matching_process_is_not_success(self):
-        self.process(100,0)
+    def test_reused_anchor_is_rejected(self):
+        self.setstat(self.anchor,parent=1,start='99999'); self.process(101)
         with patch('vpn_apps_instances._signal_as_caller') as send:
-            with self.assertRaisesRegex(RuntimeError,'No verified'):
-                close_tracked_launch('vpn-apps',TOKEN,self.uid,run=self.run,proc_root=self.proc)
+            with self.assertRaisesRegex(RuntimeError,'No verified'): self.close()
         send.assert_not_called()
+
+    def test_nested_or_foreign_process_prevents_success(self):
+        self.process(101,3); self.process(102,2); self.process(103,0); self.process(104,uid=0)
+        with patch('vpn_apps_instances._signal_as_caller') as send:
+            with self.assertRaisesRegex(RuntimeError,'not confirmed'): self.close(grace=0)
+        send.assert_not_called()
+
+    def test_anchor_disappears_with_sandbox_alive_is_not_success(self):
+        main=self.process(101); self.process(102,3,parent=101)
+        def close(fd,uid): self.setstat(main,'Z'); self.setstat(self.anchor,'Z',parent=1)
+        with patch('os.pidfd_open',return_value=9), patch('os.close'), patch('vpn_apps_instances._signal_as_caller',side_effect=close):
+            with self.assertRaisesRegex(RuntimeError,'identity was lost'): self.close()
+
+    def test_abrupt_anchor_exit_cannot_report_success(self):
+        main=self.process(101)
+        def close(fd,uid): self.setstat(main,'Z'); self.setstat(self.anchor,'Z',parent=1)
+        with patch('os.pidfd_open',return_value=9), patch('os.close'), patch('vpn_apps_instances._signal_as_caller',side_effect=close):
+            with self.assertRaisesRegex(RuntimeError,'identity was lost'): self.close()
 
     def test_nonresponsive_launch_times_out_without_force(self):
-        self.process(100)
+        self.process(101)
         with patch('os.pidfd_open',return_value=9), patch('os.close'), patch('vpn_apps_instances._signal_as_caller') as send:
-            with self.assertRaisesRegex(RuntimeError,'VPN was left running'):
-                close_tracked_launch('vpn-apps',TOKEN,self.uid,grace=0,run=self.run,proc_root=self.proc)
+            with self.assertRaisesRegex(RuntimeError,'VPN was left running'): self.close(grace=0)
         send.assert_called_once_with(9,self.uid)
 
     def test_root_rejected(self):
@@ -154,9 +195,8 @@ class ControllerTrayTests(unittest.TestCase):
     def test_tag_is_passed_through_to_unprivileged_application(self):
         self.f.call(3,'start-new','Milano')
         self.f.call(3,'launch-for','Milano','/usr/bin/true',f'{LAUNCH_ENV}={TOKEN}')
-        args=next(c for c in self.f.read()['calls'] if c[:5]==['ip','netns','exec','vpn-apps-3','runuser'])
-        self.assertIn(f'{LAUNCH_ENV}={TOKEN}',args)
-        self.assertEqual(args[-1],'/usr/bin/true')
+        args=next(c for c in self.f.read()['calls'] if c[:4]==['ip','netns','exec','vpn-apps-3'] and 'launch-session' in c)
+        self.assertEqual(args[args.index('launch-session')+1:],["3",TOKEN,"1000",'/usr/bin/true'])
         self.f.call(3,'launch-for','Milano','/usr/bin/true',f'{LAUNCH_ENV}=invalid',ok=False)
         self.f.call(3,'launch-for','Milano','/usr/bin/true',f'{LAUNCH_ENV}={TOKEN}',f'{LAUNCH_ENV}={OTHER}',ok=False)
         self.assertEqual(len(self.f.read()['launches']),1)
