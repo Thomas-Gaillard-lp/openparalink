@@ -1,4 +1,4 @@
-Open ParaLink v2.5.2 — distribution qualification candidate
+Open ParaLink v2.5.3 — distribution qualification candidate
 
 The .run installer is still Fedora 44+ KDE only. Native packaging uses
 /usr/lib/openparalink and /usr/bin/openparalink, with existing /etc/vpn-apps
@@ -14,19 +14,21 @@ Open ParaLink must not automatically install a competing firewall. Firewalld
 is nevertheless a required runtime prerequisite. Mint commonly uses UFW.
 Do NOT disable UFW or install firewalld blindly;
 check with the administrator and use a VM/test system configured for firewalld.
-Review `apt -s install ./openparalink_2.5.2-1_all.deb` before installing. Package
+Review `apt -s install ./openparalink_2.5.3-1_all.deb` before installing. Package
 manager dependency installation can start services or propose firewall changes.
 Do not proceed if it would replace an existing firewall. Once approved:
-  sudo apt install ./openparalink_2.5.2-1_all.deb
+  sudo apt install ./openparalink_2.5.3-1_all.deb
   openparalink
   sudo apt remove openparalink
 The package keeps profiles even on removal. Do not delete the service account.
 KDE uses KWallet when available; other desktops use Secret Service via
 secret-tool. If the keyring is unavailable, enter credentials manually.
 
-Fedora: continue to use the graphical .run installer as the validated path.
-Build native RPM on Fedora with packaging/build-rpm.sh (rpm-build required).
-Review the package transaction and remove standalone components first.
+Fedora: the maintainer tested the native v2.5.2 RPM installation and runtime.
+The v2.5.3 update requires fresh runtime qualification. Build native RPM on
+Fedora with packaging/build-rpm.sh (rpm-build required). Review transactions.
+Existing native RPM users should quit the manager before upgrading; do not
+install the standalone .run over a package-managed installation.
 
 Arch: use the prepared PKGBUILD, .install and local source tar.gz together.
 Run `makepkg -s` as normal user. Review dependencies first. Before package

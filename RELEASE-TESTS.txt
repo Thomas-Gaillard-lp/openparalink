@@ -89,3 +89,20 @@ version 2.5.2-1, all architecture, DCO option present and controller Bash syntax
 valid. The Arch source build kit and its source checksum were generated. No
 actual RPM or Arch binary build, package installation, Qt smoke test or live
 network test was performed locally. All hosted jobs must pass for release.
+
+v2.5.3 — tray and selector usability candidate
+Local regression suite: 245/245 passed (227 existing + 18 new tests).
+The new tests cover launch marker validation, authenticated controller dispatch,
+namespace and UID matching, inaccessible namespace metadata, stale PID checks,
+termination timeout, tray row disambiguation and actual pidfd signalling by a
+non-root account. Network controller fixtures use simulated networking.
+Python compilation and Bash syntax checks passed. Native DEB and standalone
+installer built and extracted; manager and process helper matched source, and
+native controller retained --disable-dco and the selective close command.
+Arch build kit generated (no native Arch binary locally). RPM build pending.
+Qt offscreen menu/selector tests and a real isolated namespace selective-close
+lab are included for GitHub Actions; neither was executed in the local build
+environment (PyQt6 unavailable; network namespace creation denied).
+Actual Fedora desktop rendering and application closure remain unqualified.
+No independent security audit. Launch tracking is manager-session-local and
+requires observable inherited markers. No host routing, DCO or guard changes.

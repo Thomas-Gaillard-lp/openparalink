@@ -58,8 +58,8 @@ configure_dns() {
  chmod 644 "$dir/resolv.conf" "$dir/nsswitch.conf"
 }
 case "${1:-}" in
- start|start-new|stop|stop-all|cleanup-all|log|import|health|rename|remove|diagnostics|launch|launch-for|set-port|set-tuning|performance) ;;
- *) echo 'Usage: vpn-appsctl [--slot N] start LOCATION | start-new LOCATION [PORT] | stop | stop-all | log | import | rename OLD NEW | remove LOCATION | health | diagnostics | launch PATH ENV... | launch-for LOCATION PATH ENV...'; exit 2;;
+ start|start-new|stop|stop-all|cleanup-all|log|import|health|rename|remove|diagnostics|launch|launch-for|close-launch|set-port|set-tuning|performance) ;;
+ *) echo 'Usage: vpn-appsctl [--slot N] start LOCATION | start-new LOCATION [PORT] | stop | stop-all | log | import | rename OLD NEW | remove LOCATION | health | diagnostics | launch PATH ENV... | launch-for LOCATION PATH ENV... | close-launch ID'; exit 2;;
 esac
 if [[ $1 == log ]]; then if [[ -f "$logfile" ]]; then tail -n 80 "$logfile"; else echo 'No VPN session yet.'; fi; exit; fi
 if [[ $1 == performance ]]; then
@@ -252,6 +252,13 @@ if [[ $1 == health ]]; then
  ip -n "$ns" link show tun0 >/dev/null
  exec /usr/local/libexec/vpn-apps-monitor --check "${SUDO_UID:-0}"
 fi
+if [[ $1 == close-launch ]]; then
+ [[ $# == 2 && ${2:-} =~ ^[0-9a-f]{32}$ && ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_UID:-0} != 0 ]] || { echo 'Invalid application close request'; exit 2; }
+ owned_namespace "$ns" || { echo 'Managed namespace unavailable'; exit 1; }
+ [[ ! -e /run/"$ns"-close-pending ]] || { echo 'Disconnect is incomplete; finish it first.'; exit 1; }
+ ip netns exec "$ns" nft list chain inet vpn_guard output >/dev/null || { echo 'Cannot verify managed namespace guard'; exit 1; }
+ exec /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py close-launch "$ns" "$2" "$SUDO_UID"
+fi
 if [[ $1 == launch || $1 == launch-for ]]; then
  [[ ! -e /run/"$ns"-close-pending ]] || { echo 'Disconnect is incomplete; retry it first.'; exit 1; }
  expected=''
@@ -265,8 +272,12 @@ if [[ $1 == launch || $1 == launch-for ]]; then
  exe=${2:-}; [[ $exe == /* && -f $exe && -x $exe ]] || { echo 'Invalid application executable.'; exit 1; }
  shift 2
  env_args=()
+ launch_id_seen=0
  for arg in "$@"; do
   case "$arg" in
+   OPENPARALINK_LAUNCH_ID=*)
+    [[ $launch_id_seen == 0 && ${arg#*=} =~ ^[0-9a-f]{32}$ ]] || { echo 'Invalid launch identity'; exit 2; }
+    launch_id_seen=1; env_args+=("$arg");;
    DISPLAY=*|WAYLAND_DISPLAY=*|XAUTHORITY=*|XDG_SESSION_TYPE=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*) env_args+=("$arg");;
    *) echo 'Unsupported application environment variable.'; exit 1;;
   esac

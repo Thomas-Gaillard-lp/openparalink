@@ -331,11 +331,175 @@ def stop_openvpn(name, *, run=pathlib.Path('/run'), proc_root=pathlib.Path('/pro
         os.close(descriptor)
 
 
+# A random, per-launch environment marker distinguishes launches from name matches.
+# It is not a security credential. The privileged close operation checks the
+# authenticated caller, owned namespace and live PID again before signalling.
+LAUNCH_ENV = 'OPENPARALINK_LAUNCH_ID'
+
+
+def valid_launch_id(value):
+    import re
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32}', value) is not None
+
+
+def _ns_key(path):
+    st = path.stat()
+    return st.st_dev, st.st_ino
+
+
+def _launch_process(proc, uid, tokens, namespace_keys, *, strict, host=None):
+    """Return a visible launch identity, or None. Never use executable names."""
+    try:
+        if not strict and proc.stat().st_uid != uid:
+            return None
+        uids = next(line for line in (proc/'status').read_text().splitlines()
+                    if line.startswith('Uid:')).split()[1:]
+        if len(uids) != 4 or any(int(u) != uid for u in uids):
+            return None
+        # Bounded read; do not log arbitrary application environment variables.
+        with (proc/'environ').open('rb') as env:
+            fields = env.read(1024 * 1024).split(b'\0')[:-1]
+        prefix = (LAUNCH_ENV+'=').encode('ascii')
+        markers = [f[len(prefix):] for f in fields if f.startswith(prefix)]
+        if len(markers) != 1:
+            return None
+        token = markers[0].decode('ascii')
+        slot = tokens.get(token)
+        if slot is None or slot not in namespace_keys:
+            return None
+        expected = namespace_keys[slot]
+        try:
+            actual = _ns_key(proc/'ns/net')
+        except PermissionError:
+            # UI visibility is not authorization. Root must verify the namespace.
+            if strict:
+                return None
+        else:
+            if actual == host or (expected is not None and actual != expected) or (strict and expected is None):
+                return None
+        fields = (proc/'stat').read_text().rsplit(')', 1)[1].split()
+        if fields[0] in ('Z','X'):
+            return None
+        return token, fields[19]
+    except (OSError, ValueError, UnicodeError, StopIteration, IndexError):
+        return None
+
+
+def tracked_launches(tokens, uid, *, run=pathlib.Path('/run'), proc_root=pathlib.Path('/proc'), strict=False):
+    """One read-only scan of same-user processes; root mode requires exact netns."""
+    tokens = {t:s for t,s in tokens.items() if valid_launch_id(t) and s in SLOTS}
+    if not tokens:
+        return []
+    keys = {}
+    host = _ns_key(proc_root/'self/ns/net')
+    for slot in set(tokens.values()):
+        try:
+            key = _ns_key(Instance(slot).namespace(run))
+            if key != host:
+                keys[slot] = key
+        except PermissionError:
+            # Some desktop users cannot stat the root-owned namespace handle.
+            # Show only a marker-based hint; the privileged action still requires
+            # an exact namespace match and refuses direct or other-slot processes.
+            if not strict:
+                keys[slot] = None
+        except OSError:
+            continue
+    if not keys:
+        return []
+    matches = []
+    for proc in proc_root.iterdir():
+        if not proc.name.isdecimal() or int(proc.name) <= 1:
+            continue
+        match = _launch_process(proc, uid, tokens, keys, strict=strict, host=host)
+        if match:
+            matches.append((match[0], int(proc.name), match[1]))
+    return matches
+
+
+def _signal_as_caller(fd, uid):
+    """Use a pidfd, but send SIGTERM with the caller's actual credentials.
+
+    Launch an isolated interpreter with the caller's UID/GID and no supplementary
+    groups. Pass only the pidfd, not the controller lock or desktop environment.
+    The signal cannot use root permissions if the target changes credentials.
+    """
+    import pwd, subprocess
+    account = pwd.getpwuid(uid)
+    code = ('import signal,sys\n'
+            'try: signal.pidfd_send_signal(int(sys.argv[1]),signal.SIGTERM)\n'
+            'except ProcessLookupError: pass\n')
+    result = subprocess.run(['/usr/bin/python3','-I','-S','-c',code,str(fd)],
+                            user=uid, group=account.pw_gid, extra_groups=[],
+                            pass_fds=(fd,), env={'PATH':'/usr/bin:/usr/sbin'},
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    if result.returncode:
+        raise RuntimeError('Could not request application termination as the desktop user.')
+
+
+def close_tracked_launch(name, token, uid, *, grace=10, run=pathlib.Path('/run'), proc_root=pathlib.Path('/proc')):
+    """Request graceful closure of one marked launch, without stopping its VPN.
+
+    Caller holds the controller lock and verified the namespace ownership marker.
+    Never signal by process name, never use a group-wide signal or SIGKILL.
+    """
+    import os, pwd
+    if name not in {Instance(i).name for i in SLOTS} or not valid_launch_id(token) or type(uid) is not int or uid <= 0:
+        raise ValueError('Invalid application close request')
+    try:
+        vpn_uid = pwd.getpwnam('nm-openvpn').pw_uid
+    except KeyError:
+        vpn_uid = None  # The standalone network lab has no VPN service account.
+    if uid == vpn_uid:
+        raise ValueError('VPN service processes cannot be closed from the tray')
+    slot = next(i for i in SLOTS if Instance(i).name == name)
+    namespace = Instance(slot).namespace(run)
+    expected = _ns_key(namespace)
+    if expected == _ns_key(proc_root/'self/ns/net'):
+        raise RuntimeError('Refusing to signal host namespace processes')
+    sent = set()
+    deadline = time.monotonic() + grace
+    while True:
+        if _ns_key(namespace) != expected:
+            raise RuntimeError('Namespace changed during application closure')
+        matches = tracked_launches({token:slot}, uid, run=run, proc_root=proc_root, strict=True)
+        if not matches:
+            if not sent:
+                raise RuntimeError('No verified isolated process for this launch remains. Close the application normally if needed.')
+            return
+        for _, pid, identity in matches:
+            if (pid,identity) in sent:
+                continue
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            try:
+                # Revalidate identity, marker, UID and namespace after acquiring pidfd.
+                if _ns_key(namespace) != expected:
+                    raise RuntimeError('Namespace changed during application closure')
+                if _launch_process(proc_root/str(pid), uid, {token:slot}, {slot:expected}, strict=True) != (token,identity):
+                    continue
+                _signal_as_caller(fd, uid)
+                sent.add((pid,identity))
+            finally:
+                os.close(fd)
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Some tracked processes did not exit. Close the application normally; the VPN was left running.')
+        time.sleep(.15)
+
+
 def privileged_main():
-    """Only the controller's two process-lifecycle operations are exposed."""
+    """Only explicitly validated controller process-lifecycle operations are exposed."""
     import os
     import sys
 
+    if os.geteuid() == 0 and len(sys.argv) == 5 and sys.argv[1] == 'close-launch':
+        try:
+            close_tracked_launch(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        except (OSError, ValueError, RuntimeError, LookupError) as error:
+            sys.exit(str(error))
+        return
     actions = {'close-apps': close_namespace_apps, 'stop-openvpn': stop_openvpn}
     if os.geteuid() != 0 or len(sys.argv) not in (3, 4) or sys.argv[1] not in actions or (len(sys.argv) == 4 and sys.argv[1] != 'close-apps'):
         sys.exit('Invalid privileged command')
@@ -358,6 +522,21 @@ STATUS_LABELS={'healthy':'Healthy','failed':'Connectivity failed','pending':'Rec
 def tray_entries(rows):
     """Use exactly the same ordered status rows as the sidebar; no cached healthy flag."""
     return [(slot,label,state,STATUS_LABELS[state]) for slot,label,state in rows]
+
+
+
+def tray_close_rows(records, visible):
+    """Stable per-launch actions, with explicit slot and duplicate disambiguation."""
+    from collections import Counter
+    entries = [(token, name, slot) for token,(name,slot,_) in records.items() if token in visible]
+    totals=Counter((name,slot) for _,name,slot in entries)
+    counts=Counter()
+    result=[]
+    for token,name,slot in entries:
+        counts[name,slot]+=1
+        suffix=f' ({counts[name,slot]})' if totals[name,slot]>1 else ''
+        result.append((token,slot,f'Close {name} · #{slot}{suffix}'))
+    return result
 
 
 if __name__ == '__main__':

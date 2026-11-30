@@ -85,6 +85,8 @@ if cmd=='vpn-apps-monitor':
  done()
 if cmd=='vpn_apps_instances.py':
  import shutil
+ if a[0]=='close-launch':
+  s.setdefault('close_launches',[]).append(a[1:]);done()
  if a[0]=='stop-openvpn':
   if s.get('fail_stop')==a[1]:done(1)
   pid=(run/(a[1]+'.pid')).read_text().strip();shutil.rmtree(proc/pid,ignore_errors=True);done()

@@ -18,17 +18,18 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from vpn_apps_recovery import Recovery
-from vpn_apps_instances import SLOTS, session_report, choose_targets, slot_reserved, available_slots, process_gone, connection_rows, closing_slot, last_session, sidebar_statuses, STATUS_LABELS, tray_entries
+from vpn_apps_instances import SLOTS, session_report, choose_targets, slot_reserved, available_slots, process_gone, connection_rows, closing_slot, last_session, sidebar_statuses, STATUS_LABELS, tray_entries, tracked_launches, LAUNCH_ENV, tray_close_rows
 from vpn_apps_status import application_observations, health_report, parse_ip_output, location_result, clean_helper_output, location_message, helper_error, health_summary
 from vpn_apps_report import safe_summary, save_private_report
 from vpn_apps_brand import vpn_icon, connection_icon
 from vpn_apps_performance_ui import PerformancePage, fmt
 from vpn_apps_performance import summarize, retrans_delta
-from vpn_apps_catalog import normalize_paths, normalize_preferences, desktop_catalog, rename_preference, save_preferences
+from vpn_apps_catalog import normalize_paths, normalize_preferences, desktop_catalog, rename_preference, save_preferences, metadata
 from vpn_apps_app_list import ApplicationList
-from PyQt6.QtCore import QTimer, pyqtSignal, Qt
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QTimer, pyqtSignal, Qt, QPointF
+from PyQt6.QtGui import QColor, QPalette, QPainter, QPen
 from PyQt6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QComboBox,QListWidget,QFileDialog,QMessageBox,QDialog,QDialogButtonBox,QFormLayout,QLineEdit,QCheckBox,QPlainTextEdit,QSystemTrayIcon,QMenu,QInputDialog,QAbstractItemView,QFrame,QStackedWidget,QButtonGroup,QScrollArea,QSpinBox,QTabWidget)
 HOME=pathlib.Path.home()
 DIR=HOME/'.config/vpn-apps'
@@ -83,6 +84,57 @@ def validate(u,p):
     if not all(isinstance(x,str) and x and len(x)<=1024 and not any(c in x for c in '\r\n\x00') for x in (u,p)):
         raise ValueError('Invalid credentials')
     return u,p
+class Selector(QComboBox):
+    """A visibly non-editable selector; draw a DPI-independent chevron ourselves.
+
+    Qt styles sometimes omit the arrow when a custom drop-down border is set.
+    Keeping the arrow in the widget avoids external icon/theme dependencies.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEditable(False)
+        self.setMinimumHeight(36)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor('#dce0ff' if self.isEnabled() else '#777b83'))
+        pen.setWidthF(2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        x = self.width()-18 if self.layoutDirection() == Qt.LayoutDirection.LeftToRight else 18
+        y = self.height()/2
+        painter.drawLine(QPointF(x-5,y-2.5), QPointF(x,y+2.5))
+        painter.drawLine(QPointF(x,y+2.5), QPointF(x+5,y-2.5))
+        painter.end()
+
+
+def choose_item(parent, title, prompt, items, index=0):
+    """Use the same visible drop-down in item-selection dialogs."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setMinimumWidth(420)
+    layout = QVBoxLayout(dialog)
+    label = QLabel(prompt)
+    label.setWordWrap(True)
+    layout.addWidget(label)
+    selector = Selector(dialog)
+    selector.setAccessibleName(prompt)
+    selector.addItems(list(items))
+    selector.setCurrentIndex(index)
+    layout.addWidget(selector)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(items))
+    layout.addWidget(buttons)
+    accepted = bool(dialog.exec())
+    return selector.currentText(), accepted
+
+
 class Manager(QWidget):
     done=pyqtSignal(str,bool,str)
     network_result=pyqtSignal(object)
@@ -90,7 +142,7 @@ class Manager(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowIcon(vpn_icon())
-        self.setWindowTitle('Open ParaLink v2.5.2')
+        self.setWindowTitle('Open ParaLink v2.5.3')
         self.resize(1020,700)
         self.setMinimumSize(760,520)
         DIR.mkdir(mode=0o700,exist_ok=True)
@@ -191,12 +243,16 @@ class Manager(QWidget):
         self.app_scan_due=0
         self.app_scan_key=None
         self.app_observed={}
+        # Session-local launch identities, never inferred from process names.
+        self.launch_records={}
+        self.launch_rows=()
+        self.launch_scan_due=0
         nav.addStretch()
-        self.sidebar_note=QLabel('SPLIT TUNNELING\nOpenVPN · No location')
+        self.sidebar_note=QLabel('SPLIT TUNNELING · 0 ACTIVE')
         self.sidebar_note.setObjectName('sidebarNote')
         self.sidebar_note.setWordWrap(True)
         nav.addWidget(self.sidebar_note)
-        version=QLabel('2.5.2')
+        version=QLabel('2.5.3')
         version.setObjectName('muted')
         nav.addWidget(version)
         self.layout.addWidget(sidebar)
@@ -275,7 +331,7 @@ class Manager(QWidget):
         self.health_label.setWordWrap(True)
         self.health_label.setObjectName('muted')
         status.addWidget(self.health_label)
-        self.serv=QComboBox()
+        self.serv=Selector()
         self.serv.addItems(load_servers())
         self.serv.setCurrentText(self.slot_locations[1])
         self.serv.setMinimumHeight(40)
@@ -290,9 +346,14 @@ class Manager(QWidget):
         overview.addStretch()
         locations=page('Locations','Import Proton OpenVPN profiles and manage your available locations.')
         loc=card(locations,'Manage locations','Select a location below to rename or remove it. Disconnect connections using that location before editing.')
-        self.location_picker=QComboBox()
+        self.location_picker=Selector()
         self.location_picker.addItems(load_servers())
         self.location_picker.setCurrentIndex(self.serv.currentIndex())
+        picker_label=QLabel('VPN location')
+        picker_label.setObjectName('muted')
+        picker_label.setBuddy(self.location_picker)
+        self.location_picker.setAccessibleName('VPN location')
+        loc.addWidget(picker_label)
         loc.addWidget(self.location_picker)
         self.location_summary=QLabel()
         self.location_summary.setWordWrap(True)
@@ -402,7 +463,7 @@ class Manager(QWidget):
         settings.addStretch()
         diag=page('Diagnostics','Inspect the selected connection, including logs from stopped or failed connections.')
         dc=card(diag,'Troubleshooting tools','Reports may include network information. Review before sharing.')
-        self.diagnostic_picker=QComboBox()
+        self.diagnostic_picker=Selector()
         [self.diagnostic_picker.addItem(f'Connection #{i}',i) for i in SLOTS]
         dc.addWidget(self.diagnostic_picker)
         h=row(dc)
@@ -410,14 +471,14 @@ class Manager(QWidget):
         self.button(h,'Diagnostics',self.diagnostics)
         self.button(h,'Application log',self.application_log)
         h.addStretch()
-        about=card(diag,'About Open ParaLink','Version 2.5.2 · Linux · OpenVPN TCP / UDP')
+        about=card(diag,'About Open ParaLink','Version 2.5.3 · Linux · OpenVPN TCP / UDP')
         about_text=QLabel('Independent application VPN routing. Not affiliated with Proton.\nOpen. Parallel. Private. · GPL-3.0-or-later\nSee the packaged user guide and security notes for limitations.')
         about_text.setWordWrap(True)
         about.addWidget(about_text)
         diag.addStretch()
         performance=page('Performance','Compare direct and isolated connection quality while gaming or using voice chat.')
         perf_card=card(performance,'Live measurements','Select a connection or review previous sessions. Each active connection can run an independent opt-in session up to 10 minutes. No network settings are changed.')
-        self.performance_picker=QComboBox()
+        self.performance_picker=Selector()
         [self.performance_picker.addItem(f'Connection #{i}',i) for i in SLOTS]
         perf_card.addWidget(self.performance_picker)
         self.performance_stack=QStackedWidget()
@@ -482,11 +543,8 @@ class Manager(QWidget):
         chosen=self.serv.currentText()
         sessions = self.sessions() if sessions is None else sessions
         session=sessions.get(self.slot)
-        active=session['server'] if session else None
-        data=session
         selected=transport(chosen)
-        text='OpenVPN · '+(f"{data['protocol'].upper()} {data['port']}" if data else 'No location')
-        self.sidebar_note.setText(f'SPLIT TUNNELING · {len(sessions)} ACTIVE\n'+(f'#{self.slot} · '+text if active else 'No verified session selected'))
+        self.sidebar_note.setText(f'SPLIT TUNNELING · {len(sessions)} ACTIVE')
         if selected:
             ports=', '.join(map(str,selected.get('ports',[]))) or 'unknown'
             self.transport_label.setText(f"{chosen}: {selected['protocol'].upper()} {selected['port']}\nPorts advertised in the imported profile: {ports}")
@@ -610,7 +668,7 @@ class Manager(QWidget):
         slot=self.diagnostic_slot
         def action():
             import platform
-            return 'Open ParaLink v2.5.2\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
+            return 'Open ParaLink v2.5.3\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
         self.work('Diagnostics',action)
     def auto_changed(self,on):
         if not on:
@@ -706,11 +764,11 @@ class Manager(QWidget):
             form.addWidget(title)
             widget.setMinimumHeight(38)
             form.addWidget(widget)
-        name=QComboBox()
+        name=Selector()
         name.addItems(names)
         name.setCurrentText(self.serv.currentText())
         field('VPN LOCATION',name)
-        slot_box=QComboBox()
+        slot_box=Selector()
         for i in free:
             slot_box.addItem(f'Connection #{i}',i)
         field('AVAILABLE SLOT',slot_box)
@@ -1050,6 +1108,8 @@ class Manager(QWidget):
         if kind=='Check IPs' and not ok:
             self.slot_ips[self.slot]='Public IP check failed'
             self.ip_label.setText('Public IP check failed')
+        if kind in ('Launch application','Close application'):
+            self.launch_scan_due=0
         self.refresh()
         if not ok:
             QMessageBox.warning(self,kind,msg[:4000])
@@ -1083,6 +1143,8 @@ class Manager(QWidget):
             QMessageBox.information(self,'TCP connection latency',msg)
         elif kind=='Application processes':
             QMessageBox.information(self,kind,msg)
+        elif kind=='Close application':
+            self.notify('Application closure','No matching isolated launch processes remain. The VPN was left running.')
         elif kind=='Save credentials':
             QMessageBox.information(self,kind,'Credentials saved in system keyring.')
         elif kind.startswith('Connect') and 'save failed' in msg:
@@ -1216,10 +1278,11 @@ class Manager(QWidget):
     def refresh_tray_menu(self):
         # Recompute immediately on opening, even if the manager is hidden.
         if not self.busy:
+            self.launch_scan_due=0
             self.refresh()
     def update_tray(self,state):
         rows=tuple(self.tray_rows)
-        key=(state,self.slot,rows,self.busy)
+        key=(state,rows,self.busy,self.launch_rows,self.quit_pending)
         if key==self.last_state:
             return
         self.last_state=key
@@ -1243,9 +1306,45 @@ class Manager(QWidget):
         if not rows:
             self.tray_menu.addAction('No active connections').setEnabled(False)
         self.tray_menu.addSeparator()
-        for label,fn in [('+ Connection',self.add_connection),('Launch Discord',self.launch_discord),('Launch selected applications',self.launch),('Check selected public IP',self.check_ips),('Disconnect selected VPN',self.disconnect),('Disconnect all VPNs',self.disconnect_all),('Quit manager',self.quit_manager)]:
-            a=self.tray_menu.addAction(label,fn)
-            a.setEnabled(not self.busy)
+        enabled=not self.busy and not self.quit_pending
+        self.tray_menu.addAction('+ Connection',self.add_connection).setEnabled(enabled)
+        if self.launch_rows:
+            self.tray_menu.addSeparator()
+            for token,slot,label in self.launch_rows:
+                action=self.tray_menu.addAction(label.replace('&','&&'),lambda checked=False,t=token,s=slot:self.close_launch(t,s))
+                action.setToolTip('Close this tracked application launch; leave its VPN connected.')
+                action.setEnabled(enabled)
+        self.tray_menu.addSeparator()
+        for label,fn in [('Disconnect all VPNs',self.disconnect_all),('Quit manager',self.quit_manager)]:
+            self.tray_menu.addAction(label,fn).setEnabled(enabled)
+    def update_tracked_launches(self):
+        now=time.monotonic()
+        if now<self.launch_scan_due:
+            return
+        self.launch_scan_due=now+5
+        try:
+            matches=tracked_launches({t:r[1] for t,r in self.launch_records.items()},os.getuid())
+        except OSError:
+            self.launch_rows=()
+            return
+        visible={t for t,_,_ in matches}
+        for token,(name,slot,last_seen) in tuple(self.launch_records.items()):
+            if token in visible:
+                self.launch_records[token]=(name,slot,now)
+            elif now-last_seen>30:
+                # Allow time for detached launchers to exec or spawn children.
+                self.launch_records.pop(token,None)
+        self.launch_rows=tuple(tray_close_rows(self.launch_records,visible))
+    def close_launch(self,token,slot):
+        if self.busy or self.quit_pending:
+            return
+        record=self.launch_records.get(token)
+        if not record or record[1]!=slot or not any(t==token and s==slot for t,s,_ in self.launch_rows):
+            return
+        name=record[0]
+        if QMessageBox.question(None,'Close application',f'Close {name} launched through VPN #{slot}? Save its work first. The VPN will stay connected.')!=QMessageBox.StandardButton.Yes:
+            return
+        self.work('Close application',lambda:self.sudo([HELPER,'close-launch',token],slot=slot))
     def update_location_summary(self,*_,sessions=None):
         name=self.location_picker.currentText()
         data=transport(name)
@@ -1405,6 +1504,7 @@ class Manager(QWidget):
         self.ip_label.setText(self.slot_ips.get(self.slot,'VPN IP: '+sample['ip']+' · Check IPs to compare with direct connection' if sample and sample.get('ok') and sample.get('ip') else 'Public IPs: check required') if d else 'Public IPs: —')
         self.app_active.setText('Active VPNs: '+(', '.join(f'#{i} {d["server"]}' for i,d in sessions.items()) or 'none'))
         self.update_app_observations(sessions,sidebar)
+        self.update_tracked_launches()
         self.update_location_summary(sessions=sessions)
         healthy=sum(status=='healthy' for _,_,status in sidebar)
         observed=sum(bool(x.get('slots')) for x in self.app_observed.values())
@@ -1440,7 +1540,7 @@ class Manager(QWidget):
         if not pathlib.Path(path).suffix:
             path+='.json'
         try:
-            pathlib.Path(path).write_text(json.dumps({'version':'2.5.2','runs':runs},indent=2,allow_nan=False))
+            pathlib.Path(path).write_text(json.dumps({'version':'2.5.3','runs':runs},indent=2,allow_nan=False))
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))
     def offer_reconnect(self,slot):
@@ -1493,7 +1593,7 @@ class Manager(QWidget):
     def add_application(self):
         if self.busy:
             return
-        choice,ok=QInputDialog.getItem(self,'Add application','Choose how to add an application',['Installed native applications','Browse for executable'],0,False)
+        choice,ok=choose_item(self,'Add application','Choose how to add an application',['Installed native applications','Browse for executable'],0)
         if ok:
             if choice=='Installed native applications':
                 self.add_installed()
@@ -1505,7 +1605,7 @@ class Manager(QWidget):
         if not found:
             QMessageBox.information(self,'Installed apps','No simple native desktop entries found. Use Browse for executable.')
             return
-        name,ok=QInputDialog.getItem(self,'Installed apps','Select a native application (simple executable entries only)',sorted(found),0,False)
+        name,ok=choose_item(self,'Installed apps','Select a native application (simple executable entries only)',sorted(found),0)
         if ok and name:
             self.add_path(found[name])
     def add_path(self,path):
@@ -1533,7 +1633,7 @@ class Manager(QWidget):
         choices=[('Use current VPN',{}),('Ask at launch',{'mode':'ask'})]+[(f'Prefer {name}',{'mode':'location','location':name}) for name in locations]
         current=self.app_preferences.get(paths[0],{})
         index=next((i for i,(_,entry) in enumerate(choices) if entry==current),0)
-        choice,ok=QInputDialog.getItem(self,'VPN preference',f'Preference for {len(paths)} selected application(s). Choose an active matching VPN at launch.',[label for label,_ in choices],index,False)
+        choice,ok=choose_item(self,'VPN preference',f'Preference for {len(paths)} selected application(s). Choose an active matching VPN at launch.',[label for label,_ in choices],index)
         if not ok:
             return
         entry=next(entry for label,entry in choices if label==choice)
@@ -1558,9 +1658,6 @@ class Manager(QWidget):
             from vpn_apps_status import inspect_processes
             return inspect_processes(paths,os.getuid(),sessions=self.sessions())
         self.work('Application processes',action)
-    def launch_discord(self):
-        self.show_window()
-        self.launch_paths(['/usr/bin/discord'])
     def launch(self):
         self.show_window()
         self.launch_paths(self.apps.selected_paths())
@@ -1583,7 +1680,7 @@ class Manager(QWidget):
                 return
             labels=[f'#{i} · {sessions[i]["server"]} · {sessions[i]["protocol"].upper()} {sessions[i]["port"]}' for i in slots]
             if len(slots)>1 or self.app_preferences.get(path,{}).get('mode')=='ask':
-                choice,ok=QInputDialog.getItem(self,'Choose VPN',f'Connection for {pathlib.Path(path).name}',labels,0,False)
+                choice,ok=choose_item(self,'Choose VPN',f'Connection for {pathlib.Path(path).name}',labels,0)
                 if not ok:
                     return
                 slot=slots[labels.index(choice)]
@@ -1596,7 +1693,10 @@ class Manager(QWidget):
         env=[f'{k}={os.environ[k]}' for k in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_SESSION_TYPE','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS') if k in os.environ]
         def action():
             for path,slot,server in plan:
-                self.sudo([HELPER,'launch-for',server,path,*env],log=DIR/f'connection-{slot}-applications.log',slot=slot)
+                token=uuid.uuid4().hex
+                self.sudo([HELPER,'launch-for',server,path,*env,f'{LAUNCH_ENV}={token}'],log=DIR/f'connection-{slot}-applications.log',slot=slot)
+                name=metadata(path,self.catalog)[0]
+                self.launch_records[token]=(name,slot,time.monotonic())
         self.work('Launch application',action)
     def closeEvent(self,event):
         if self.quit_requested:
@@ -1649,8 +1749,15 @@ def apply_theme(app):
  QPushButton#navButton:hover { background:#2b2d31; color:#f2f3f5; }
  QPushButton#navButton:checked { background:#313338; color:#ffffff; border:0; }
  QComboBox, QSpinBox, QLineEdit, QPlainTextEdit, QListWidget { background:#1e1f22; color:#dbdee1; border:1px solid #41434a; border-radius:5px; padding:7px; selection-background-color:#5865f2; selection-color:white; }
- QComboBox QAbstractItemView { background:#2b2d31; color:#dbdee1; selection-background-color:#5865f2; }
- QComboBox::drop-down { border:0; width:25px; }
+ QComboBox { background:#35373c; border:1px solid #565962; border-radius:6px; padding:7px 40px 7px 11px; min-height:20px; }
+ QComboBox:hover { background:#3d4047; border-color:#8187ad; }
+ QComboBox:focus, QComboBox:on { border-color:#aab1ff; }
+ QComboBox:disabled { background:#27292d; color:#777b83; border-color:#41434a; }
+ QComboBox QAbstractItemView { background:#2b2d31; color:#dbdee1; border:1px solid #565962; selection-background-color:#5865f2; outline:0; padding:3px; }
+ QComboBox QAbstractItemView::item { min-height:26px; padding:5px 8px; border-radius:4px; }
+ QComboBox::drop-down { subcontrol-origin:border; subcontrol-position:top right; width:35px; border-left:1px solid #565962; border-top-right-radius:6px; border-bottom-right-radius:6px; background:#404249; }
+ QComboBox::drop-down:hover { background:#4e5058; }
+ QComboBox::down-arrow { image:none; width:0px; height:0px; }
  QListWidget::item { min-height:30px; padding:2px; border-radius:4px; }
  QDialog#connectionDialog { background:#313338; }
  QSpinBox { padding-right:22px; }

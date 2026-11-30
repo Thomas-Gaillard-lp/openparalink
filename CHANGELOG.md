@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.3 — Tray and selector usability
+
+- Remove tray shortcuts that depend on the main window selection, including launch shortcuts. Keep connection status, new connection, disconnect all and quit.
+- Show a separate Close action for each currently visible application launch, labelled by VPN slot. Request graceful termination only; never signal a direct-network process or stop the VPN for this action. Tracking is limited to this manager session and readable inherited launch identities.
+- Make non-editable selectors visually distinct with a chevron, hover and focus states; simplify the sidebar to the total initialized connection count.
+- Preserve the v2.5.2 DCO-disabled transport, endpoint routing and Kill Switch configuration. Firewalld remains required.
+
 ## 2.5.2 — OpenVPN DCO reliability correction
 
 - Force `--disable-dco` for every managed TCP/UDP connection on OpenVPN 2.6 and later, with no DCO-enabled retry.
