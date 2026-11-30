@@ -1,0 +1,50 @@
+name: Beta bug report
+description: Report an installation, connection, application or UI problem
+title: '[Beta]: '
+body:
+  - type: markdown
+    attributes:
+      value: Do not include VPN credentials, profiles, raw logs or private identifiers. Contact the owner privately for suspected security issues.
+  - type: input
+    id: version
+    attributes:
+      label: Open ParaLink version
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Distribution, version, desktop, kernel and OpenVPN version
+      placeholder: Linux Mint 22 / Cinnamon / kernel ... / OpenVPN ...
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation method
+      options: ['Standalone .run', DEB, RPM, Arch package, Source, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps and expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Reviewed privacy-safe diagnostic summary (optional)
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I reviewed the report and removed private information.
+          required: true

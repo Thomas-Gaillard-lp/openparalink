@@ -107,3 +107,6 @@ exiting. Cancels performance monitoring and recovery, retains the GUI on cleanup
 failure or denied authorization, preserves ordinary close-to-tray behavior.
 
 2.4: Native package staging, Debian and Arch build recipes, OpenVPN 2.6 compatibility, desktop keyring support and firewall preflight.
+
+2.5: private beta candidate; diagnostic sharing, GitHub CI/build workflows,
+contributor documentation and beta reporting. Network backend unchanged.

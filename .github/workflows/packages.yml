@@ -1,0 +1,96 @@
+name: Build beta packages
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  deb-and-installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets"
+          bash packaging/build-deb.sh "$RUNNER_TEMP/assets"
+          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.5-Installer.run"
+          dpkg-deb --info "$RUNNER_TEMP/assets/"*.deb
+          dpkg-deb -x "$RUNNER_TEMP/assets/"*.deb "$RUNNER_TEMP/deb-extracted"
+          test -x "$RUNNER_TEMP/deb-extracted/usr/bin/openparalink"
+          test -r "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_report.py"
+          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.5-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
+          cmp manager.py "$RUNNER_TEMP/installer-extracted/manager.py"
+          (cd "$RUNNER_TEMP/assets" && sha256sum *.deb *.run > SHA256SUMS-deb-installer.txt)
+      - name: Check DEB dependency resolution in clean distro containers
+        run: |
+          for image in debian:12 debian:13 ubuntu:24.04; do
+            docker run --rm -v "$RUNNER_TEMP/assets:/assets:ro" "$image" sh -ec '
+              apt-get update -qq
+              apt-get -s install /assets/openparalink_2.5-1_all.deb > /tmp/plan
+              cat /tmp/plan
+              if grep -q "^Inst firewalld " /tmp/plan; then
+                echo "Unexpected automatic firewall installation" >&2; exit 1
+              fi
+            '
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-and-installer
+          path: ${{ runner.temp }}/assets/
+          if-no-files-found: error
+          retention-days: 7
+  rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: fedora:44
+    steps:
+      - name: Install build dependencies
+        run: dnf -y install git rpm-build python3 tar gzip findutils coreutils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and inspect RPM
+        run: |
+          bash packaging/build-rpm.sh
+          rpm -qip rpm-dist/*.rpm
+          rpm -qlp rpm-dist/*.rpm
+          (cd rpm-dist && sha256sum *.rpm > SHA256SUMS-rpm.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-rpm
+          path: rpm-dist/
+          if-no-files-found: error
+          retention-days: 7
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed git python
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build unsigned Arch package as an ordinary user
+        run: |
+          bash packaging/build-arch.sh /tmp/arch-kit
+          useradd -m builder
+          chown -R builder:builder /tmp/arch-kit
+          # Only Python is needed for staging. Runtime dependencies are checked
+          # during installation on a real Arch desktop, not in this build image.
+          runuser -u builder -- bash -c 'cd /tmp/arch-kit && makepkg --nodeps --noconfirm'
+          mkdir -p arch-dist
+          cp /tmp/arch-kit/*.pkg.tar.zst arch-dist/
+          pacman -Qip arch-dist/*.pkg.tar.zst
+          (cd arch-dist && sha256sum *.pkg.tar.zst > SHA256SUMS-arch.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: arch-dist/
+          if-no-files-found: error
+          retention-days: 7

@@ -258,6 +258,6 @@ class PerformancePage(QWidget):
                             t=s.get('tcp') or {}
                             writer.writerow([i,d.get('slot',self.slot),d['server'],d['protocol'],d['port'],json.dumps(d.get('tuning',{})),s['elapsed'],s['timestamp'],s['direct']['status'],s['direct']['ms'],s['vpn']['status'],s['vpn']['ms'],t.get('rtt_ms'),t.get('rto_ms'),t.get('cwnd'),t.get('retrans_total'),t.get('bytes_retrans'),t.get('socket_id'),s.get('wifi_pct')])
                 else:
-                    json.dump({'version':'2.4','connection':self.slot,'runs':[dict(r,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples'])) for r in self.runs]},f,indent=2,allow_nan=False)
+                    json.dump({'version':'2.5','connection':self.slot,'runs':[dict(r,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples'])) for r in self.runs]},f,indent=2,allow_nan=False)
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))

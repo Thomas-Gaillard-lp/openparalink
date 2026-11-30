@@ -1,4 +1,4 @@
-Open ParaLink v2.4 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
+Open ParaLink v2.5 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
 Development candidate: Fedora standalone installer; Debian/Ubuntu/Mint and Arch native packaging targets. See DISTRIBUTIONS.txt before installation.
 
 QUICK START / UPGRADE FROM OPEN PARALINK v2.3 (FEDORA STANDALONE)
@@ -10,7 +10,7 @@ QUICK START / UPGRADE FROM OPEN PARALINK v2.3 (FEDORA STANDALONE)
    source and installer as a fallback. Back up /etc/vpn-apps, the registry
    /etc/vpn-apps-locations.json, and ~/.config/vpn-apps if desired (the first
    contains private files; keep backups root-only).
-2. Extract the ZIP and open Open-ParaLink-v2.4-Installer.run as your normal
+2. Extract the ZIP and open Open-ParaLink-v2.5-Installer.run as your normal
    desktop user. If necessary mark it executable in Dolphin properties. Authorize
    the local installer through Polkit. Existing locations, KWallet credentials,
    application list, app preferences and profile tuning are retained. The installer
@@ -145,7 +145,12 @@ V2.3 SECURITY AND MAINTAINABILITY
 See SECURITY-REVIEW.txt and DEVELOPER-GUIDE.txt for the audit scope, invariants,
 source organization and remaining qualifications. The release includes the
 read-only tests/qualify-live.sh script in the source archive. Fedora remains
-the previously tested target; see DISTRIBUTIONS.txt for v2.4. No independent audit or leak-free certification is claimed.
+the previously tested target; see DISTRIBUTIONS.txt for v2.5. No independent audit or leak-free certification is claimed.
 
-V2.4 PORTABILITY
+V2.5 PORTABILITY
 See DISTRIBUTIONS.txt for native package commands, firewall prerequisites and limitations.
+
+V2.5 BETA
+Diagnostics defaults to a privacy-safe summary. Toggle it off for raw logs;
+copy/save uses the displayed text. Raw reports and performance exports can
+contain private data. Review before sharing. No automatic uploads.

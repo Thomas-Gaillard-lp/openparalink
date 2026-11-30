@@ -105,3 +105,11 @@ retain runtime profiles and never delete package-owned executables themselves.
 Do not use a package manager to upgrade while the GUI or a tunnel is running.
 The controller checks OpenVPN version and competing firewalls before
 creating a namespace. Fedora remains the only previously validated platform.
+
+Native packaging and beta infrastructure (v2.5)
+The privacy-safe diagnostic summary lives in vpn_apps_report.py. It uses
+constant output labels and validated enum/boolean states, never arbitrary
+third-party log lines. The raw report remains available locally. Do not replace
+this allowlist with a blacklist or claim the summary is a leak certification.
+See docs/RELEASING.md for hosted builds and contributor guidance. The kernel
+lab tests local simulated tunnel interfaces, not an actual OpenVPN server.

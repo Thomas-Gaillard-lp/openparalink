@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Open ParaLink v2.4 — self-contained graphical installer for Fedora KDE.
+# Open ParaLink v2.5 — self-contained graphical installer for Fedora KDE.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin
 umask 077
@@ -10,7 +10,7 @@ if [[ ${1:-} == --extract-only ]]; then
  mkdir -p -- "$destination"
 else
  [[ $EUID != 0 ]] || { echo 'Run as your regular desktop user, not root.' >&2; exit 1; }
- destination=$(mktemp -d "${TMPDIR:-/tmp}/openparalink-v24.XXXXXXXX")
+ destination=$(mktemp -d "${TMPDIR:-/tmp}/openparalink-v25.XXXXXXXX")
 fi
 # The embedded archive is fixed at build time. Do not run an installer from an untrusted source.
 extract_payload(){

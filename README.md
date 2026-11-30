@@ -1,91 +1,44 @@
-<p align="center">
-  <img src="openparalink.svg" width="100" alt="Open ParaLink">
-</p>
-
+<p align="center"><img src="openparalink.svg" width="100" alt="Open ParaLink"></p>
 <h1 align="center">Open ParaLink</h1>
+<p align="center"><strong>Open. Parallel. Private.</strong></p>
+<p align="center">Open-source parallel VPN management for Linux.</p>
 
-<p align="center">
-  <strong>Open. Parallel. Private.</strong>
-</p>
+**Version 2.5 · Private beta · GPL-3.0-or-later**
 
-<p align="center">
-  Open-source parallel VPN management for Linux.
-</p>
-
-![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
-![Version](https://img.shields.io/badge/version-2.4-blue)
-![Platform](https://img.shields.io/badge/platform-Linux-orange)
-![Status](https://img.shields.io/badge/status-Pre--beta-yellow)
-
-## Overview
-
-Open ParaLink is an open-source Linux desktop application
-designed to manage multiple independent VPN connections
-and route individual applications through them.
-
-Unlike conventional system-wide VPN managers,
-Open ParaLink uses Linux network namespaces to isolate
-applications and their network traffic.
+Open ParaLink manages independent OpenVPN connections and launches selected applications inside their respective Linux network namespaces. It is a VPN manager, not a VPN provider. You need a compatible OpenVPN profile and, where required, credentials from your own provider.
 
 ## Features
 
-- Up to eight simultaneous OpenVPN connections.
-- Application-specific VPN routing.
-- Independent, fail-closed Kill Switches.
-- TCP and UDP support.
-- Configurable VPN connection ports.
-- Native and Flatpak application support.
-- Automatic connection recovery.
-- Real-time network performance monitoring.
-- Secure local credential storage.
-- Independent connection diagnostics.
-- System tray integration.
-- No telemetry or tracking.
+- Up to eight independent TCP/UDP OpenVPN tunnels, subject to provider limits.
+- Per-application routing, including supported Flatpak applications.
+- Mandatory namespace output guard designed to prevent direct fallback.
+- Independent status, recovery, diagnostics, and performance monitoring.
+- Local credential storage via KWallet or Secret Service; no telemetry.
 
-## Linux compatibility
+## Download and install
 
-| Distribution | Package | Status |
+See [Releases](../../releases) and the [quick start](docs/QUICKSTART.md). Use a test machine or VM for the beta. Review the [distribution prerequisites](DISTRIBUTIONS.txt) before installing.
+
+| Target | Package | Qualification |
 |---|---|---|
-| Fedora | Graphical installer / RPM recipe | Previously tested |
-| Debian | DEB | Runtime validation pending |
-| Ubuntu | DEB | Runtime validation pending |
-| Linux Mint | DEB | Runtime validation pending |
-| Arch Linux | PKGBUILD | Runtime validation pending |
+| Fedora KDE | `.run`, RPM build workflow | Earlier versions tested; 2.5 runtime pending |
+| Debian 12/13, Ubuntu 24.04+, Mint 22+ | `.deb` | Build and extraction tested; desktop runtime pending |
+| Arch / EndeavourOS | PKGBUILD, native package build workflow | Runtime and hosted build pending |
 
-A compatible firewalld configuration is currently required.
-
-## Installation
-
-Installation packages will be available in the Releases section.
-
-See [installation documentation](README.txt) and
-[distribution requirements](DISTRIBUTIONS.txt)
-for detailed instructions.
+**Firewalld is required.** Do not disable UFW or another host firewall to try this application. Use a test system already configured for firewalld, with administrator approval. No native package and standalone installer may coexist.
 
 ## Documentation
 
-- [User guide](USER-GUIDE.txt)
-- [Developer guide](DEVELOPER-GUIDE.txt)
-- [Security architecture](SECURITY.txt)
-- [Security review](SECURITY-REVIEW.txt)
-- [Release tests](RELEASE-TESTS.txt)
-- [Development history](HISTORY.txt)
+- [Beta quick start](docs/QUICKSTART.md) and [tester checklist](docs/BETA-TESTING.md)
+- [User guide](USER-GUIDE.txt), [developer guide](DEVELOPER-GUIDE.txt), [distribution requirements](DISTRIBUTIONS.txt)
+- [Security model](SECURITY.txt), [internal review](SECURITY-REVIEW.txt), [security reporting](SECURITY.md)
+- [Release tests](RELEASE-TESTS.txt), [live validation](LIVE-VALIDATION.txt), [changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md), [GitHub builds and release procedure](docs/RELEASING.md)
 
-## Development status
+## Security and privacy
 
-Open ParaLink is currently undergoing private pre-beta
-qualification.
+The project has not undergone an independent security audit. Namespace protection does not cover traffic delegated to host desktop services, already-running external instances or malicious privileged software. Do not rely on this beta for safety-critical anonymity. Connectivity probes intentionally contact public services; performance monitoring is opt-in. Diagnostic sharing defaults to a fixed-vocabulary summary without raw logs or identifiers. Review before sharing.
 
-Cross-distribution compatibility and security testing
-are ongoing.
+## Licence
 
-The software has not undergone an independent security
-audit and should not be relied upon as a guarantee
-of anonymity.
-
-## License
-
-Open ParaLink is distributed under the GNU General
-Public License v3.0 or later.
-
-See [LICENSE](LICENSE) for details.
+GNU General Public License version 3 or later. See [LICENSE](LICENSE). Open ParaLink is independent of VPN providers.

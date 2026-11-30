@@ -1,0 +1,31 @@
+name: Regression and isolation tests
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y python3-pyqt6 iproute2 nftables iputils-ping curl
+      - name: Syntax and regression suite (including root-only fixtures)
+        run: |
+          python3 -m compileall -q .
+          for script in *.sh vpn-appsctl vpn-apps-firewall packaging/*.sh tests/*.sh; do bash -n "$script"; done
+          # Disposable hosted runner; never execute this root test job on a personal machine.
+          sudo env PYTHONPATH="$PWD" /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Qt offscreen smoke test (unprivileged)
+        run: QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/qt_smoke.py
+      - name: Real packet-filter lab (no external VPN or credentials)
+        run: sudo bash tests/netns-lab.sh

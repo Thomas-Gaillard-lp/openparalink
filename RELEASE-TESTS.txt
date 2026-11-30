@@ -40,3 +40,19 @@ no actual VPN, Qt, keyring service, firewalld, SELinux or live packet-level test
 was performed for this release. Fedora .run remains the prior validated
 installation path; current v2.4 runtime regression testing is pending. See
 DISTRIBUTIONS.txt. No independent audit or stable cross-platform claim.
+
+v2.5 — private beta candidate
+Full local unittest discovery: 206 tests passed in 49.270 seconds (200 prior
++ five diagnostic report tests + one deterministic source archive test).
+Tests exercise allowlisted report output, rejected arbitrary data, omitted raw
+logs, conflicting flags, atomic mode-0600 export and archive contents/modes.
+Eight core networking files (controller, firewall, monitor, locations, guard,
+instances, status and recovery) are byte-identical to v2.4. Python compilation,
+Bash syntax and YAML parsing checked locally. The kernel lab cannot run in this
+container (unshare -n: Operation not permitted). PyQt6, rpmbuild and makepkg are
+unavailable; GitHub workflows have not been executed. The planned DEB dependency
+resolution checks, RPM/Arch builds, Qt offscreen smoke test and real kernel lab
+remain pending on GitHub. No native package was installed and no actual VPN or
+desktop integration has been validated for 2.5. Retain the firewalld requirement;
+no UFW or independent host firewall backend introduced. This is not a security
+audit, anonymity guarantee or certified cross-distribution release.

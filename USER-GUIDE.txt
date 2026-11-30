@@ -48,3 +48,7 @@ files must be root:root 0644. Do not change permissions of provider credentials.
 Do not disable SELinux or the firewall. If UDP fails, try a supported TCP profile
 on an authorized network. If application launch fails, close existing instances,
 verify the target and inspect process and application logs.
+
+2.5: Diagnostics opens a fixed-vocabulary summary by default. Uncheck the
+privacy-safe summary box to inspect raw data. Copy and save use the visible
+version. Reports save with mode 0600. Review before sharing.
