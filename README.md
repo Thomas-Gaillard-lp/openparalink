@@ -7,6 +7,27 @@
 
 Open ParaLink manages independent OpenVPN connections and launches selected applications inside their respective Linux network namespaces. It is a VPN manager, not a VPN provider. You need a compatible OpenVPN profile and, where required, credentials from your own provider.
 
+## Screenshots
+
+<p align="center"><img src="docs/screenshots/overview.png" width="880" alt="Overview showing two active VPN connections"></p>
+
+<p align="center"><em>Two independent connections with their connectivity status. VPN IP addresses redacted.</em></p>
+
+| Application routing | Location management |
+|---|---|
+| [![Applications](docs/screenshots/applications.png)](docs/screenshots/applications.png) | [![Locations](docs/screenshots/locations.png)](docs/screenshots/locations.png) |
+| Choose a preferred connection for each application. | Import and manage OpenVPN profiles and compare TCP handshake times. |
+
+| Performance monitoring | Settings |
+|---|---|
+| [![Performance](docs/screenshots/performance.png)](docs/screenshots/performance.png) | [![Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+| Opt-in monitoring of direct and VPN connectivity. | Keyring credentials, startup and connection preferences. |
+
+<p align="center"><img src="docs/screenshots/tray.png" width="236" alt="Open ParaLink system tray menu"></p>
+<p align="center"><em>Manage connections and launch applications from the system tray.</em></p>
+
+Screenshots are from v2.5.2 on Fedora KDE. The performance plot is an example of a restricted network, not a throughput or latency benchmark; missing direct ICMP replies are shown as crosses.
+
 ## Features
 
 - Up to eight independent TCP/UDP OpenVPN tunnels, subject to provider limits.
@@ -17,15 +38,15 @@ Open ParaLink manages independent OpenVPN connections and launches selected appl
 
 ## Download and install
 
-**2.5.2 reliability candidate:** DCO is deliberately disabled in all managed connections following a reported kernel `ovpn` lockup. This avoids the affected offload path, but the original Fedora incident is not yet qualified as resolved. Start upgrades from a freshly rebooted system without connecting an old VPN. See [shutdown qualification](docs/BETA-TESTING.md#dco-and-endpoint-routing-252).
+**2.5.2 reliability candidate:** DCO is deliberately disabled in all managed connections following a reported kernel `ovpn` lockup. The affected offload path is avoided, and the previously failing Discord shutdown scenario was successfully retested on Fedora 44. This is not a guarantee against all kernel or shutdown failures. Start upgrades from a freshly rebooted system without connecting an old VPN. See [shutdown qualification](docs/BETA-TESTING.md#dco-and-endpoint-routing-252).
 
 See [Releases](../../releases) and the [quick start](docs/QUICKSTART.md). Use a test machine or VM for the beta. Review the [distribution prerequisites](DISTRIBUTIONS.txt) before installing.
 
 | Target | Package | Qualification |
 |---|---|---|
-| Fedora KDE | `.run`, RPM build workflow | Earlier versions tested; 2.5.2 runtime pending |
-| Debian 12/13, Ubuntu 24.04+, Mint 22+ | `.deb` | Build and extraction tested; desktop runtime pending |
-| Arch / EndeavourOS | PKGBUILD, native package build workflow | Runtime and hosted build pending |
+| Fedora KDE | `.run`, `.rpm` | v2.5.2 installation, migration and runtime tested by the maintainer |
+| Debian 12/13, Ubuntu 24.04+, Mint 22+ | `.deb` | GitHub build passed; desktop runtime pending |
+| Arch / EndeavourOS | `.pkg.tar.zst` | GitHub build passed; desktop runtime pending |
 
 **Firewalld is required.** Do not disable UFW or another host firewall to try this application. Use a test system already configured for firewalld, with administrator approval. No native package and standalone installer may coexist.
 
