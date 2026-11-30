@@ -1,0 +1,447 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin
+# Default to private files. Public resolver/status files receive explicit modes.
+umask 077
+export LC_ALL=C
+[[ $EUID == 0 ]] || { echo 'Run with sudo'; exit 1; }
+# Only numeric, bounded slots are accepted. Never derive paths from location names.
+slot=1
+if [[ ${1:-} == --slot ]]; then
+ [[ ${2:-} =~ ^[1-8]$ ]] || { echo 'Invalid connection slot'; exit 2; }
+ slot=$2; shift 2
+fi
+ns=vpn-apps; host=vpn-host
+if (( slot != 1 )); then ns=vpn-apps-$slot; host=vpn-host-$slot; fi
+pidfile=/run/$ns.pid
+healthfile=/run/$ns-health.json
+sessionfile=/run/$ns-session.json
+logfile=/var/log/$ns.log
+hostip=10.203.0.$((4*(slot-1)+1)); peerip=10.203.0.$((4*(slot-1)+2))
+export VPN_APPS_SLOT=$slot
+# Return the name for a numeric slot. Used for global mutation and cleanup.
+slot_name() { if [[ $1 == 1 ]]; then echo vpn-apps; else echo vpn-apps-$1; fi; }
+owned_namespace() {
+ local name=$1
+ [[ -e /run/netns/$name ]] || return 1
+ if [[ -f /run/$name-owned ]]; then
+  [[ $(cat /run/$name-owned) == $(stat -Lc %i /run/netns/$name) ]]
+  return
+ fi
+ # Migration: the original single-tunnel release did not write an inode marker.
+ # Only adopt its known veth addresses and existing guard; never adopt by name alone.
+ [[ $name == vpn-apps && -f /var/lib/vpn-apps/firewall-owned ]] || return 1
+ ip -4 -o addr show dev vpn-host | grep -F ' 10.203.0.1/30 ' >/dev/null || return 1
+ ip -n "$name" -4 -o addr show dev vpn-peer | grep -F ' 10.203.0.2/30 ' >/dev/null || return 1
+ ip netns exec "$name" nft list chain inet vpn_guard output >/dev/null || return 1
+ stat -Lc %i /run/netns/"$name" > /run/"$name"-owned
+ touch /var/lib/vpn-apps/"$name"-owned
+}
+# Root-owned resolver files are public configuration, not credentials. Preserve
+# the inode when repairing old mode-0600 files (existing bind mounts see chmod).
+configure_dns() {
+ local dir=$1 file
+ # Do not repair a directory controlled by an unprivileged user: changing its
+ # ownership would not make pre-existing contents trustworthy.
+ [[ ! -e $dir || ( -d $dir && $(stat -c %u "$dir") == 0 && $(( 8#$(stat -c %a "$dir") & 022 )) == 0 ) ]] || { echo 'Unsafe DNS directory ownership or permissions'; return 1; }
+ [[ ! -L $dir ]] || { echo 'Unexpected DNS directory symlink'; return 1; }
+ install -d -o root -g root -m 755 "$dir"
+ for file in "$dir/resolv.conf" "$dir/nsswitch.conf"; do
+  if [[ -L $file || ( -e $file && ( ! -f $file || $(stat -c %u "$file") != 0 || $(stat -c %h "$file") != 1 ) ) ]]; then
+   echo 'Unexpected namespace DNS file; refusing to overwrite'; return 1
+  fi
+ done
+ printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > "$dir/resolv.conf"
+ sed -E 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf > "$dir/nsswitch.conf"
+ chown root:root "$dir/resolv.conf" "$dir/nsswitch.conf"
+ chmod 644 "$dir/resolv.conf" "$dir/nsswitch.conf"
+}
+case "${1:-}" in
+ start|start-new|stop|stop-all|cleanup-all|log|import|health|rename|remove|diagnostics|launch|launch-for|set-port|set-tuning|performance) ;;
+ *) echo 'Usage: vpn-appsctl [--slot N] start LOCATION | start-new LOCATION [PORT] | stop | stop-all | log | import | rename OLD NEW | remove LOCATION | health | diagnostics | launch PATH ENV... | launch-for LOCATION PATH ENV...'; exit 2;;
+esac
+if [[ $1 == log ]]; then if [[ -f "$logfile" ]]; then tail -n 80 "$logfile"; else echo 'No VPN session yet.'; fi; exit; fi
+if [[ $1 == performance ]]; then
+ [[ $# == 1 ]] || exit 2
+ exec /usr/local/libexec/vpn-apps-performance
+fi
+# Serialize mutations across all eight namespaces; the monitor never holds this lock.
+exec 9>/run/vpn-apps-manager.lock
+flock -n 9 || { echo 'Another operation is running'; exit 1; }
+stop() {
+ if [[ -f $pidfile ]]; then
+  /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py stop-openvpn "$ns" || return 1
+  rm -f "$pidfile"
+ fi
+}
+if [[ $1 != stop-all && $1 != cleanup-all && -e /run/netns/$ns ]] && ! owned_namespace "$ns"; then echo 'Namespace name already in use; refusing to alter it.'; exit 1; fi
+# Only explicit disconnect commands close resident applications. Internal stop()
+# used by startup and recovery must leave them isolated and alive.
+close_apps() {
+ [[ -e /run/netns/$ns ]] || return 0
+ ip netns exec "$ns" nft list chain inet vpn_guard output >/dev/null || { echo 'Cannot verify managed namespace guard; close applications manually.'; return 1; }
+ /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py close-apps "$ns" || return 1
+ # Allow transient privileged probe/launcher wrappers to exit without killing them.
+ for i in {1..40}; do
+  remaining=$(ip netns pids "$ns") || return 1
+  [[ -n $remaining ]] || return 0
+  sleep .25
+ done
+ echo 'Namespace still contains processes. Disconnect again after closing them.'; return 1
+}
+manual_stop() {
+ : > /run/"$ns"-close-pending
+ # Intentional shutdown is an additional physical-link barrier. Recovery uses
+ # stop(), not manual_stop(), and can re-enable the peer after guard validation.
+ if [[ -e /run/netns/$ns ]]; then ip -n "$ns" link set vpn-peer down || return 1; fi
+ stop || return 1
+ rm -f /run/"$ns"-health.json
+ close_apps || return 1
+ rm -f /run/"$ns"-close-pending
+}
+if [[ $1 == stop ]]; then manual_stop; exit; fi
+# Use the same global mutation lock for all slots. Cleanup never removes a
+# namespace while it contains a process; that would strand an unguarded reference.
+if [[ $1 == stop-all || $1 == cleanup-all ]]; then
+ for i in {1..8}; do
+  ns=$(slot_name "$i"); pidfile=/run/$ns.pid
+  if ! owned_namespace "$ns"; then
+   # Never claim successful global shutdown if a recorded namespace is inaccessible.
+   if [[ -e $pidfile || -e /run/$ns-close-pending || ( -e /run/netns/$ns && -e /run/$ns-owned ) ]]; then
+    echo "Cannot verify ownership of $ns; refusing to alter it."; close_failed=1
+   fi
+   continue
+  fi
+  if [[ $1 == stop-all ]]; then manual_stop || close_failed=1
+  else stop; rm -f /run/"$ns"-health.json; fi
+ done
+ if [[ ${close_failed:-0} == 1 ]]; then echo 'One or more connection slots could not be safely stopped. Inspect diagnostics and retry.'; exit 1; fi
+ if [[ $1 == cleanup-all ]]; then
+  for i in {1..8}; do
+   ns=$(slot_name "$i")
+   owned_namespace "$ns" || continue
+   if [[ -e /run/netns/$ns && -n $(ip netns pids "$ns") ]]; then echo "Close applications in $ns and retry."; exit 1; fi
+  done
+  for i in {1..8}; do
+   ns=$(slot_name "$i"); if ! owned_namespace "$ns" && [[ -e /run/netns/$ns || ! -f /var/lib/vpn-apps/$ns-owned ]]; then continue; fi; host=vpn-host; [[ $i == 1 ]] || host=vpn-host-$i
+   if [[ -e /run/netns/$ns ]]; then ip netns del "$ns"; fi
+   if firewall-cmd --state >/dev/null 2>&1 && firewall-cmd --zone=vpnapps --query-interface="$host" >/dev/null 2>&1; then firewall-cmd --zone=vpnapps --remove-interface="$host" >/dev/null; fi
+   if firewall-cmd --state >/dev/null 2>&1 && firewall-cmd --permanent --zone=vpnapps --query-interface="$host" >/dev/null 2>&1; then firewall-cmd --permanent --zone=vpnapps --remove-interface="$host" >/dev/null; fi
+   rm -f /etc/netns/"$ns"/{resolv,nsswitch}.conf /var/log/"$ns".log
+   rmdir /etc/netns/"$ns" 2>/dev/null || true
+   rm -f /run/"$ns"-close-pending /run/"$ns"-owned /run/"$ns"-session.json /var/lib/vpn-apps/"$ns"-owned
+  done
+ fi
+ exit
+fi
+if [[ $1 == rename || $1 == remove || $1 == set-port || $1 == set-tuning ]]; then
+ for i in {1..8}; do
+  other=$(slot_name "$i")
+  if [[ -e /run/$other.pid ]]; then
+   /usr/bin/python3 -Es - "/run/$other-session.json" "$2" <<'PY_EDIT' || { echo 'Disconnect all connections using this location before editing it.'; exit 1; }
+import json,sys
+try: d=json.load(open(sys.argv[1]))
+except (OSError,ValueError): sys.exit(1)
+sys.exit(1 if d.get('server')==sys.argv[2] else 0)
+PY_EDIT
+  fi
+ done
+ exec /usr/local/libexec/vpn-apps-locations "$@"
+fi
+if [[ $1 == diagnostics ]]; then
+ echo "=== Connection $slot ($ns) ==="
+ if [[ -f $sessionfile ]]; then cat "$sessionfile"; echo; fi
+ echo '=== Isolated interfaces and routes ==='
+ ip -n "$ns" -br addr || true
+ ip -n "$ns" -4 route || true
+ echo '=== Namespace guard ==='
+ ip netns exec "$ns" nft list table inet vpn_guard || true
+ echo '=== Security inspection (read-only; not a leak test) ==='
+ if [[ -f $sessionfile ]] && ip netns exec "$ns" nft -n list chain inet vpn_guard output |
+  /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)"; then
+  echo 'Expected output guard: verified'
+ else
+  echo 'Expected output guard: not verified (inactive, legacy or changed)'
+ fi
+ echo 'IPv6 disable flags inside namespace (expected 1 for both):'
+ ip netns exec "$ns" sysctl net.ipv6.conf.all.disable_ipv6 net.ipv6.conf.default.disable_ipv6 || true
+ echo 'IPv6 routes inside namespace (inspect for unexpected connectivity):'
+ ip -n "$ns" -6 route || true
+ echo 'Output guard policy (expected drop; inspect permitted interfaces and endpoint above):'
+ ip netns exec "$ns" nft list chain inet vpn_guard output || true
+ echo '=== Forwarding and firewall ===' 
+ sysctl net.ipv4.ip_forward
+ firewall-cmd --state || true
+ firewall-cmd --get-active-zones || true
+ firewall-cmd --info-policy=vpnapps-out || true
+ echo '=== Host default IPv4 route ==='
+ ip -4 route show default || true
+ echo '=== Namespace DNS configuration (permissions and content) ==='
+ stat -c '%a %U:%G %n' "/etc/netns/$ns" "/etc/netns/$ns"/{resolv,nsswitch}.conf || true
+ cat "/etc/netns/$ns/resolv.conf" || true
+ grep '^hosts:' "/etc/netns/$ns/nsswitch.conf" || true
+ echo '=== Health ===' 
+ if [[ -f "$healthfile" ]]; then cat "$healthfile"; echo; fi
+ exit 0
+fi
+if [[ $1 == import ]]; then exec /usr/local/libexec/vpn-apps-locations import; fi
+if [[ $1 == health ]]; then
+ [[ -f $pidfile ]] || { echo 'Connect first.'; exit 1; }
+ ip -n "$ns" link show tun0 >/dev/null
+ exec /usr/local/libexec/vpn-apps-monitor --check "${SUDO_UID:-0}"
+fi
+if [[ $1 == launch || $1 == launch-for ]]; then
+ [[ ! -e /run/"$ns"-close-pending ]] || { echo 'Disconnect is incomplete; retry it first.'; exit 1; }
+ expected=''
+ if [[ $1 == launch-for ]]; then
+  expected=${2:-}; [[ $expected =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || exit 2
+  shift
+ fi
+ # Only the authenticated sudo caller may run applications; never root.
+ [[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_UID:-0} != 0 ]] || { echo 'Launch requires a non-root sudo caller.'; exit 1; }
+ caller=$(id -nu "$SUDO_UID")
+ exe=${2:-}; [[ $exe == /* && -f $exe && -x $exe ]] || { echo 'Invalid application executable.'; exit 1; }
+ shift 2
+ env_args=()
+ for arg in "$@"; do
+  case "$arg" in
+   DISPLAY=*|WAYLAND_DISPLAY=*|XAUTHORITY=*|XDG_SESSION_TYPE=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*) env_args+=("$arg");;
+   *) echo 'Unsupported application environment variable.'; exit 1;;
+  esac
+ done
+ [[ -f $pidfile ]] && read -r p < "$pidfile" && [[ $p =~ ^[0-9]+$ && -e /proc/$p/ns/net ]] || { echo 'Connect first.'; exit 1; }
+ [[ $(readlink /proc/$p/exe) == /usr/sbin/openvpn || $(readlink /proc/$p/exe) == /usr/bin/openvpn ]] || { echo 'Unexpected VPN process.'; exit 1; }
+ [[ $(stat -Lc %i /proc/$p/ns/net) == $(stat -Lc %i /run/netns/$ns) ]] || { echo 'Unexpected VPN namespace.'; exit 1; }
+ # Confirm the target again under the privileged operation lock; a stale GUI
+ # selection must not launch into a different server after a concurrent switch.
+ if [[ -n $expected ]]; then
+  /usr/bin/python3 -Es - "$expected" "$p" "$healthfile" "$slot" <<'PY_CHECK'
+import json, pathlib, sys, time
+try:
+    report = json.loads(pathlib.Path(sys.argv[3]).read_text())
+    pid = int(sys.argv[2])
+    identity = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    if report.get('slot', 1) != int(sys.argv[4]) or report['pid'] != pid or report['server'] != sys.argv[1] or report['identity'] != identity or not 0 <= time.monotonic() - report['checked'] <= 75:
+        raise ValueError('stale or different tunnel')
+except (OSError, ValueError, TypeError, KeyError, IndexError):
+    sys.exit('Active VPN location changed or is not verified. Retry after the health check.')
+PY_CHECK
+ fi
+ ip -n "$ns" link show tun0 >/dev/null
+ # An existing chain name is not proof of a functioning Kill Switch.
+ ip netns exec "$ns" nft -n list chain inet vpn_guard output |
+  /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)" || exit 1
+ # Hold the lock until namespace entry; close it in the unprivileged launcher.
+ exec ip netns exec "$ns" runuser -u "$caller" -- /usr/bin/env "${env_args[@]}" /bin/bash -c 'exec 9>&-; exec /usr/bin/setsid -f "$@"' bash "$exe"
+fi
+[[ ( $1 == start || $1 == start-new ) && $# -ge 2 && $# -le 3 && ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || exit 2
+[[ ! -e /run/"$ns"-close-pending ]] || { echo 'Previous disconnect did not finish. Disconnect this slot again before reconnecting.'; exit 1; }
+# Add is distinct from recovery/reconnect: never stop or repurpose an occupied slot.
+# This check is authoritative and occurs under the global mutation lock.
+if [[ $1 == start-new ]]; then
+ if [[ -e $pidfile || -L $pidfile ]]; then echo 'Connection slot is occupied. Disconnect it before adding another.'; exit 1; fi
+ if [[ -e /run/netns/$ns ]]; then
+  remaining=$(ip netns pids "$ns") || { echo 'Cannot inspect connection slot'; exit 1; }
+  [[ -z $remaining ]] || { echo 'Close applications in this connection before reusing its slot.'; exit 1; }
+ fi
+fi
+endpoint=$(/usr/local/libexec/vpn-apps-locations endpoint "$2")
+read -r remote protocol port <<< "$endpoint"
+if [[ $# == 3 ]]; then
+ [[ $3 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$3 <= 65535 )) || { echo 'Invalid connection port override'; exit 2; }
+ port=$3
+fi
+[[ $protocol == tcp || $protocol == udp ]] && [[ $port =~ ^[0-9]+$ ]] && (( port >= 1 && port <= 65535 )) || exit 2
+/usr/bin/python3 -Es -c 'import ipaddress,sys; sys.exit(not ipaddress.IPv4Address(sys.argv[1]).is_global)' "$remote" || exit 2
+active_types=$(nmcli -t -f TYPE connection show --active) || { echo 'NetworkManager is unavailable.'; exit 1; }
+if grep -Eqx 'vpn|wireguard' <<< "$active_types"; then echo 'Disconnect global VPN first'; exit 1; fi
+cfg=/etc/vpn-apps/Proton-$2.ovpn
+[[ -f $cfg ]] || { echo 'Missing configuration'; exit 1; }
+# OpenVPN 2.6 does not provide dns-updown. The generated profile contains
+# no scripts; the namespace owns DNS. Suppress server DNS advertisements
+# and explicitly disable OpenVPN 2.7's built-in DNS hook when supported.
+dns_args=(--pull-filter ignore 'dhcp-option DNS' --pull-filter ignore 'dns ')
+version=$(openvpn --version 2>/dev/null || true)
+if [[ $version =~ OpenVPN[[:space:]]+([0-9]+)\.([0-9]+) ]]; then
+ major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}
+ if (( major > 2 || (major == 2 && minor >= 7) )); then dns_args+=(--dns-updown disable); fi
+ if (( major < 2 || (major == 2 && minor < 6) )); then echo 'OpenVPN 2.6 or newer required.'; exit 1; fi
+else
+ echo 'Cannot determine OpenVPN version.'; exit 1
+fi
+# Do not replace an existing host firewall. On non-Fedora systems an
+# administrator must explicitly configure and start firewalld first.
+# UFW's service can be "active (exited)" even when its policy is disabled.
+# Read the actual UFW status when available; uncertainty is a refusal.
+ufw_active=0
+if command -v ufw >/dev/null; then
+ ufw_status=$(ufw status) || { echo 'Cannot verify UFW status.'; exit 1; }
+ case "$ufw_status" in
+  'Status: inactive'*) ;;
+  'Status: active'*) ufw_active=1 ;;
+  *) echo 'Unrecognized UFW status; refusing to alter host firewall.'; exit 1;;
+ esac
+fi
+if systemctl is-active --quiet nftables || (( ufw_active )); then
+ echo 'An alternate host firewall is active. Consult your administrator; no firewall changes made.'; exit 1
+fi
+if ! command -v firewall-cmd >/dev/null; then
+ echo 'Firewalld is required. Ask your administrator to configure it; no firewall changes made.'; exit 1
+fi
+if ! firewall-cmd --state >/dev/null 2>&1; then
+ if ! grep -Eq '^ID=(fedora|"fedora")$' /etc/os-release; then
+  echo 'Firewalld must be explicitly configured and started on this distribution.'; exit 1
+ fi
+ systemctl enable --now firewalld
+fi
+
+# Credentials arrive on a pipe, never in arguments or environment.
+IFS= read -r username && IFS= read -r password || { echo 'Missing OpenVPN credentials'; exit 1; }
+[[ -n $username && -n $password ]] || { echo 'Empty credentials'; exit 1; }
+authfile=
+runtimecfg=
+started_new=0
+finish_start() {
+ local result=$?
+ [[ -z $authfile ]] || rm -f -- "$authfile"
+ [[ -z $runtimecfg ]] || rm -f -- "$runtimecfg"
+ if (( result != 0 && started_new )); then stop || true; rm -f "$healthfile"; fi
+}
+trap finish_start EXIT
+authfile=$(mktemp /run/vpn-apps-auth.XXXXXXXX)
+runtimecfg=$(mktemp /run/vpn-apps-config.XXXXXXXX)
+/usr/local/libexec/vpn-apps-locations runtime-config "$2" "$runtimecfg" "$port"
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+printf '%s\n%s\n' "$username" "$password" > "$authfile"
+unset username password
+# Do not repurpose a namespace still used by applications for another server.
+# Retrying the same location is allowed (guard remains fail-closed).
+if [[ -e /run/netns/$ns ]]; then
+ existing_pid=''; [[ ! -f $pidfile ]] || read -r existing_pid < "$pidfile"
+ # Exclude only the verified OpenVPN process. Other namespace processes mean
+ # the slot cannot be repurposed for a different location.
+ other_pids=$(ip netns pids "$ns" | while read -r process; do
+  if [[ $process == "$existing_pid" && $(readlink /proc/$process/exe 2>/dev/null || true) =~ ^/usr/(sbin|bin)/openvpn$ ]]; then continue; fi
+  echo "$process"
+ done)
+ if [[ -n $other_pids ]]; then
+ if [[ ! -f $sessionfile ]] || ! /usr/bin/python3 -Es - "$sessionfile" "$2" <<'PY_REUSE'
+import json,sys
+try: sys.exit(0 if json.load(open(sys.argv[1])).get('server')==sys.argv[2] else 1)
+except (OSError,ValueError): sys.exit(1)
+PY_REUSE
+ then echo 'Close applications in this connection before changing its location.'; exit 1; fi
+ fi
+fi
+stop
+rm -f "$healthfile"
+# Fresh installation: create the dedicated policy only on first connection.
+# Existing v0.7 policy is preserved. Never change host Wi-Fi zone membership.
+/usr/local/libexec/vpn-apps-firewall >/dev/null
+
+for addr in "$remote"; do
+ rule="rule family=\"ipv4\" destination address=\"$addr\" port port=\"$port\" protocol=\"$protocol\" accept"
+ firewall-cmd --permanent --policy=vpnapps-out --query-rich-rule="$rule" >/dev/null || firewall-cmd --permanent --policy=vpnapps-out --add-rich-rule="$rule" >/dev/null
+ firewall-cmd --policy=vpnapps-out --query-rich-rule="$rule" >/dev/null || firewall-cmd --policy=vpnapps-out --add-rich-rule="$rule" >/dev/null
+done
+if [[ -e /run/netns/$ns ]] && ! owned_namespace "$ns"; then echo 'Namespace name already in use; refusing to alter it.'; exit 1; fi
+if [[ ! -e /run/netns/$ns ]]; then
+ # Refuse to replace an unrelated host interface with the same name.
+ if ip link show "$host" >/dev/null 2>&1; then echo 'vpn-host already exists outside the manager namespace.'; exit 1; fi
+ # Refuse overlapping existing non-default host routes; do not steal a LAN subnet.
+ ip -4 -j route show table all | /usr/bin/python3 -Es -c 'import json,ipaddress,sys; n=ipaddress.ip_network(sys.argv[1],strict=False); routes=json.load(sys.stdin); sys.exit(any(r.get("dst") not in (None,"default") and ipaddress.ip_network(r["dst"],strict=False).overlaps(n) for r in routes))' "$hostip/30" || { echo 'Connection subnet overlaps a host route.'; exit 1; }
+ ip netns add "$ns"
+ stat -Lc %i /run/netns/"$ns" > /run/"$ns"-owned
+ touch /var/lib/vpn-apps/"$ns"-owned
+ # Remove a partially constructed new namespace if any setup step fails.
+ trap 'ip netns del "$ns" 2>/dev/null || true; ip link del "$host" 2>/dev/null || true; rm -f /run/"$ns"-owned' ERR
+ ip link add "$host" type veth peer name vpn-peer
+ ip link set vpn-peer netns "$ns"
+ ip addr add "$hostip/30" dev "$host"
+ # NetworkManager can take a moment to discover a newly created veth.
+ for i in {1..20}; do
+  if nmcli device set "$host" managed no >/dev/null 2>&1; then break; fi
+  sleep .1
+ done
+ nmcli device set "$host" managed no
+ # Configure addresses while the peer is still down. No forwarding path is
+ # available until the guard below is successfully installed and verified.
+ ip -n "$ns" addr add "$peerip/30" dev vpn-peer
+ trap - ERR
+fi
+# A preexisting namespace must still have its expected veth address pair.
+ip -4 -o addr show dev "$host" | grep -F " $hostip/30 " >/dev/null || { echo 'Unexpected host veth address'; exit 1; }
+ip -n "$ns" -4 -o addr show dev vpn-peer | grep -F " $peerip/30 " >/dev/null || { echo 'Unexpected namespace veth address'; exit 1; }
+# Install guard atomically before allowing forwarding.
+uid=$(id -u nm-openvpn)
+{ if ip netns exec "$ns" nft list table inet vpn_guard >/dev/null 2>&1; then echo 'delete table inet vpn_guard'; fi
+cat <<RULES
+table inet vpn_guard {
+ chain output {
+  type filter hook output priority 0; policy drop;
+  oifname "lo" accept
+  oifname "tun0" accept
+  oifname "vpn-peer" ip daddr $remote $protocol dport $port meta skuid { 0, $uid } accept
+ }
+}
+RULES
+} | ip netns exec "$ns" nft -f -
+ip netns exec "$ns" sysctl -qw net.ipv6.conf.all.disable_ipv6=1
+ip netns exec "$ns" sysctl -qw net.ipv6.conf.default.disable_ipv6=1
+ip netns exec "$ns" nft -n list chain inet vpn_guard output |
+ /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py "$remote" "$protocol" "$port" "$uid" || exit 1
+# The peer is brought up only after the restrictive guard exists. Route replace
+# is safe for the owned namespace and also repairs an interrupted setup.
+ip link set "$host" up
+ip -n "$ns" link set vpn-peer up
+ip -n "$ns" link set lo up
+ip -n "$ns" route replace default via "$hostip"
+if ! firewall-cmd --permanent --zone=vpnapps --query-interface="$host" >/dev/null; then
+ firewall-cmd --permanent --zone=vpnapps --add-interface="$host" >/dev/null
+fi
+if ! firewall-cmd --zone=vpnapps --query-interface="$host" >/dev/null; then
+ firewall-cmd --zone=vpnapps --change-interface="$host" >/dev/null
+fi
+if [[ $(sysctl -n net.ipv4.ip_forward) != 1 ]]; then
+ sysctl -qw net.ipv4.ip_forward=1
+fi
+configure_dns "/etc/netns/$ns"
+# Preserve tested invocation; transient credentials are removed on exit.
+# Logs contain connection metadata, not passwords. Do not follow symlinks or
+# truncate hard-linked or foreign files; keep them accessible only to root.
+if [[ -L $logfile || ( -e $logfile && ( ! -f $logfile || $(stat -c %u "$logfile") != 0 || $(stat -c %h "$logfile") != 1 ) ) ]]; then
+ echo 'Unsafe VPN log file'; exit 1
+fi
+: > "$logfile"
+chmod 600 "$logfile"
+started_new=1
+ip netns exec "$ns" openvpn --config "$runtimecfg" --auth-user-pass "$authfile" --dev tun0 "${dns_args[@]}" --pull-filter ignore redirect-gateway --redirect-gateway def1 --writepid "$pidfile" --log "$logfile" --daemon "$ns" 9>&-
+
+# Wait for the new session, not a stale log or merely a PID.
+for ((i=0;i<45;i++)); do
+ if grep -q 'AUTH_FAILED' "$logfile"; then stop; echo 'Proton authentication failed'; exit 1; fi
+ if grep -q 'Initialization Sequence Completed' "$logfile" && ip -n "$ns" link show tun0 >/dev/null 2>&1; then
+  # The monitor is detached and does not inherit the operation lock or credentials.
+  read -r monitor_pid < "$pidfile"
+  /usr/bin/python3 -Es - "$sessionfile" "$monitor_pid" "$2" "$slot" "$protocol" "$port" "$remote" <<'PY_SESSION'
+import json,os,pathlib,sys,tempfile,time
+path,pid,server,slot,protocol,port,address=sys.argv[1:]; pid=int(pid)
+ident=pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()[19]
+fd,tmp=tempfile.mkstemp(dir='/run',prefix='.vpn-apps-session-')
+with os.fdopen(fd,'w') as f:
+ json.dump(dict(pid=pid,identity=ident,server=server,slot=int(slot),protocol=protocol,port=int(port),address=address,started=time.monotonic()),f); os.fchmod(f.fileno(),0o644)
+os.replace(tmp,path)
+PY_SESSION
+  if ! /usr/local/libexec/vpn-apps-monitor --initial "$monitor_pid" "$2" "${SUDO_UID:-0}"; then
+   echo 'Tunnel initialized; application connectivity probe unavailable'
+  fi
+  setsid -f /usr/local/libexec/vpn-apps-monitor "$monitor_pid" "$2" "${SUDO_UID:-0}" </dev/null >/dev/null 2>&1 9>&-
+  exit 0
+ fi
+ sleep 1
+done
+stop
+echo 'Tunnel initialization timed out; inspect VPN log.'
+exit 1

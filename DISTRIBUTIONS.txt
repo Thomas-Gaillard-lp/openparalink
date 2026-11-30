@@ -1,0 +1,47 @@
+Open ParaLink v2.4 — distribution qualification candidate
+
+The .run installer is still Fedora 44+ KDE only. Native packaging uses
+/usr/lib/openparalink and /usr/bin/openparalink, with existing /etc/vpn-apps
+and ~/.config/vpn-apps paths retained. Do not mix standalone and native
+installations. Quit the old manager, uninstall choosing to retain profiles,
+and then install the native package. User preferences and KWallet are retained.
+
+Debian 12/13, Ubuntu 24.04+, Linux Mint 22+: target environments, not certified.
+Install only on a test desktop with NetworkManager, systemd, OpenVPN >=2.6,
+Python >=3.11, and an administrator-approved active firewalld configuration.
+The DEB intentionally lists firewalld as Suggests, not Depends: installing
+Open ParaLink must not automatically install a competing firewall. Firewalld
+is nevertheless a required runtime prerequisite. Mint commonly uses UFW.
+Do NOT disable UFW or install firewalld blindly;
+check with the administrator and use a VM/test system configured for firewalld.
+Review `apt -s install ./openparalink_2.4-1_all.deb` before installing. Package
+manager dependency installation can start services or propose firewall changes.
+Do not proceed if it would replace an existing firewall. Once approved:
+  sudo apt install ./openparalink_2.4-1_all.deb
+  openparalink
+  sudo apt remove openparalink
+The package keeps profiles even on removal. Do not delete the service account.
+KDE uses KWallet when available; other desktops use Secret Service via
+secret-tool. If the keyring is unavailable, enter credentials manually.
+
+Fedora: continue to use the graphical .run installer as the validated path.
+Build native RPM on Fedora with packaging/build-rpm.sh (rpm-build required).
+Review the package transaction and remove standalone components first.
+
+Arch: use the prepared PKGBUILD, .install and local source tar.gz together.
+Run `makepkg -s` as normal user. Review dependencies first. Before package
+installation, upgrades or removal, quit the manager securely, check all slots
+are stopped, and ensure the standalone installation is absent. Pacman hooks
+are not a transactional guard: a failing pre_remove hook can still allow
+removal. Before removal explicitly execute:
+  sudo /usr/lib/openparalink/uninstall-root.sh keep
+Only if that succeeds, run `sudo pacman -R openparalink`.
+Do not install the package on a production system until runtime testing.
+Arch package support requires systemd, NetworkManager and firewalld.
+
+The native packages are unsigned development artifacts. Never install from
+an untrusted source. For each family test clean installation, upgrade,
+normal/unexpected disconnect, DNS, IPv6, two tunnels, app launch, tray exit,
+and uninstall. See LIVE-VALIDATION.txt. Cinnamon tray and Secret Service,
+older nftables rule rendering, OpenVPN 2.6 behaviour, package transaction
+hooks and kernel-level leak checks remain real-system acceptance tests.

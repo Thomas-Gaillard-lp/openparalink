@@ -1,0 +1,43 @@
+# Python temporary files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Build artifacts
+build/
+dist/
+*.rpm
+*.deb
+*.pkg.tar.zst
+*.run
+
+# Editor files
+.vscode/
+.idea/
+*~
+*.swp
+
+# Local logs and temporary files
+*.log
+*.tmp
+
+# Private credentials
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.ovpn
+credentials.json
+credentials.txt
+auth.txt
+
+# Test coverage
+.coverage
+htmlcov/

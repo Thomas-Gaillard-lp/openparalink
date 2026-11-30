@@ -1,0 +1,191 @@
+#!/usr/bin/python3 -Es
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Publish root-attested health; run external probes as the desktop user.
+
+The controller owns lifecycle changes. This worker never repairs firewall rules
+or initiates a connection, and never holds the global operation lock.
+"""
+
+import ipaddress
+import json
+import os
+import pathlib
+import pwd
+import subprocess
+import sys
+import tempfile
+import time
+
+from vpn_apps_guard import verify_session_guard
+from vpn_apps_instances import parse_slot
+
+RUN = pathlib.Path('/run')
+SLOT = 1
+NS = 'vpn-apps'
+STATUS = RUN / 'vpn-apps-health.json'
+ENV = {'PATH': '/usr/bin:/usr/sbin', 'LANG': 'C'}
+
+
+def identity(pid):
+    """Use process start time and namespace inode, not PID alone."""
+    try:
+        proc = pathlib.Path(f'/proc/{pid}')
+        start_time = (proc / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        return start_time, os.stat(proc / 'ns/net').st_ino
+    except (OSError, IndexError):
+        return None
+
+
+def current(pid, ident):
+    """Ensure that this worker still belongs to the active OpenVPN process."""
+    try:
+        return (
+            int((RUN / (NS + '.pid')).read_text()) == pid
+            and identity(pid) == ident
+            and ident[1] == os.stat(RUN / 'netns' / NS).st_ino
+            and pathlib.Path(f'/proc/{pid}/exe').resolve().name == 'openvpn'
+        )
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def publish(data):
+    """Atomic publication avoids partially written reports in the GUI."""
+    fd, path = tempfile.mkstemp(prefix='.vpn-apps-health-', dir=RUN)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(data, stream)
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(path, STATUS)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+
+def probe_account(uid):
+    account = pwd.getpwuid(int(uid)) if uid not in ('', None, '0', 0) else pwd.getpwnam('nobody')
+    if account.pw_uid == 0:
+        raise ValueError('Health probe must not run as root')
+    return account
+
+
+def run_probe(account, args, seconds):
+    """Enter the namespace first, then drop privileges and inherited environment."""
+    cmd = [
+        ('/usr/bin/ip' if os.path.exists('/usr/bin/ip') else '/usr/sbin/ip'), 'netns', 'exec', NS,
+        '/usr/bin/timeout', '--kill-after=1s', str(seconds) + 's',
+        '/usr/sbin/runuser', '-u', account.pw_name, '--',
+        '/usr/bin/env', '-i', 'PATH=/usr/bin:/usr/sbin', 'LANG=C', *args,
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=seconds + 3, env=ENV)
+        return result.stdout.decode(errors='replace').strip() if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def probe(account):
+    """Check application DNS, HTTPS and numeric-IP connectivity separately."""
+    result = run_probe(account, ['/usr/bin/getent', 'ahostsv4', 'api.ipify.org'], 4)
+    dns = False
+    for line in (result or '').splitlines():
+        try:
+            ipaddress.IPv4Address(line.split()[0])
+            dns = True
+            break
+        except (ValueError, IndexError):
+            pass
+
+    # --disable must be the first curl option. A user's .curlrc must not change
+    # the destination, proxy, headers or validation semantics of a health check.
+    args = ['/usr/bin/curl', '--disable', '-4', '-fsS', '--noproxy', '*', '--max-time', '8']
+    ip = None
+    if dns:
+        try:
+            ip = str(ipaddress.IPv4Address(run_probe(account, args + ['https://api.ipify.org'], 9) or ''))
+        except ValueError:
+            pass
+    # Numeric-address HTTPS is an independent diagnostic, not an app DNS bypass.
+    ip_ok = bool(ip)
+    if not ip_ok:
+        ip_ok = bool(run_probe(account, args + ['https://1.1.1.1/cdn-cgi/trace'], 9))
+    return dict(ok=bool(ip), ip=ip, dns_ok=dns, https_ok=bool(ip), ip_ok=ip_ok, probe_uid=account.pw_uid)
+
+
+def guard_verified():
+    return verify_session_guard(NS, RUN / (NS + '-session.json'))
+
+
+def guarded_probe(account):
+    """Do not send test traffic if the expected namespace guard is not present."""
+    if guard_verified():
+        data = probe(account)
+        # Do not publish a successful probe after the guard has changed.
+        if guard_verified():
+            data['guard_ok'] = True
+            return data
+    return dict(ok=False, ip=None, dns_ok=False, https_ok=False, ip_ok=False,
+                probe_uid=account.pw_uid, guard_ok=False)
+
+
+def message(data):
+    if data.get('guard_ok') is False:
+        return 'Tunnel initialized; Kill Switch verification failed (network probes skipped or discarded)'
+    if data['ok']:
+        return 'Tunnel initialized; application DNS and HTTPS verified'
+    if not data['dns_ok']:
+        return 'Tunnel initialized; application DNS probe failed'
+    return 'Tunnel initialized; application HTTPS probe failed'
+
+
+def sample(pid, server, ident, account):
+    if not current(pid, ident):
+        return None
+    data = guarded_probe(account)
+    if not current(pid, ident):
+        return None
+    data.update(slot=SLOT, pid=pid, identity=ident[0], server=server, checked=time.monotonic())
+    publish(data)
+    return data
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit('Root required')
+    global SLOT, NS, STATUS
+    instance = parse_slot(os.environ.get('VPN_APPS_SLOT', '1'))
+    SLOT, NS, STATUS = instance.slot, instance.name, instance.healthfile(RUN)
+    args = sys.argv[1:]
+    if args[0] == '--check':
+        data = guarded_probe(probe_account(args[1]))
+        if data['ok']:
+            print(data['ip'])
+            return
+        sys.exit(message(data))
+    initial = args[0] == '--initial'
+    if initial:
+        args = args[1:]
+    pid, server = int(args[0]), args[1]
+    account = probe_account(args[2] if len(args) > 2 else None)
+    ident = identity(pid)
+    if not ident:
+        return
+    if initial:
+        data = sample(pid, server, ident, account)
+        if data is None:
+            sys.exit('Tunnel changed during application connectivity check')
+        print(message(data))
+        return
+    while current(pid, ident):
+        # Initial status is published synchronously by the connection helper.
+        # Check identity each second so stale workers exit promptly after stop.
+        for _ in range(30):
+            time.sleep(1)
+            if not current(pid, ident):
+                return
+        if sample(pid, server, ident, account) is None:
+            return
+
+
+if __name__ == '__main__':
+    main()

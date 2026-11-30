@@ -1,0 +1,340 @@
+#!/usr/bin/python3 -Es
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Root-side restricted Proton profile importer. Never execute uploaded directives."""
+import ipaddress,json,os,pathlib,re,shlex,stat,sys,tempfile,uuid
+BASE=pathlib.Path('/etc/vpn-apps')
+REG=pathlib.Path('/etc/vpn-apps-locations.json')
+BUILTINS={'Milano':'195.86.6.249','Marseille':'178.249.212.171','Netherlands':'138.199.7.129'}
+NAME=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}\Z')
+def trusted_file(path):
+    """Stored directives are trusted only in administrator-controlled files.
+
+    Newly imported profiles are rebuilt from an allowlist. Older installations
+    may have locally maintained profiles, so reject links and writable files
+    before reading them, rather than silently executing user-controlled content.
+    """
+    metadata = path.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
+            or metadata.st_mode & 0o022 or metadata.st_nlink != 1):
+        raise ValueError('Unsafe profile or registry file: ' + str(path))
+    return path
+
+
+def trusted_directory(path):
+    if not path.exists() and not path.is_symlink():
+        return
+    metadata = path.lstat()
+    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid()
+            or metadata.st_mode & 0o022):
+        raise ValueError('Unsafe profile directory: ' + str(path))
+
+
+def registry():
+    trusted_directory(BASE)
+    if not REG.exists() and not REG.is_symlink():
+        return {name:addr for name,addr in BUILTINS.items() if (BASE/f'Proton-{name}.ovpn').is_file()}
+    data=json.loads(trusted_file(REG).read_text())
+    return data
+def parse(raw):
+    if not isinstance(raw,str) or len(raw)>100000 or '\x00' in raw:
+        raise ValueError('Invalid profile size/content')
+    blocks={}
+    directives=[]
+    block=None
+    for line in raw.splitlines():
+        s=line.strip()
+        if block:
+            if s==f'</{block}>':
+                block=None
+            elif s and not s.startswith(("#",";")):
+                blocks[block].append(s)
+            continue
+        if not s or s.startswith(('#',';')):
+            continue
+        if s in ('<ca>','<tls-crypt>'):
+            block=s[1:-1]
+            if block in blocks:
+                raise ValueError('Duplicate inline key')
+            blocks[block]=[]
+            continue
+        if s.startswith('<'):
+            raise ValueError('Unsupported inline block')
+        args=shlex.split(s,comments=True)
+        if args:
+            directives.append(args)
+    if block or set(blocks)!={'ca','tls-crypt'}:
+        raise ValueError('Use a Proton Linux TCP or UDP file with inline CA and tls-crypt')
+    for key,head,tail in [('ca','-----BEGIN CERTIFICATE-----','-----END CERTIFICATE-----'),('tls-crypt','-----BEGIN OpenVPN Static key V1-----','-----END OpenVPN Static key V1-----')]:
+        lines=blocks[key]
+        if not lines or lines[0]!=head or lines[-1]!=tail or any(not re.fullmatch(r'[A-Za-z0-9+/=]+',s) for s in lines[1:-1]):
+            raise ValueError('Invalid inline '+key)
+    # Only known harmless metadata/options are accepted. All output is rebuilt, never copied as directives.
+    allowed={'client','dev','proto','remote','remote-random','resolv-retry','nobind','persist-key','persist-tun','remote-cert-tls','auth-user-pass','cipher','data-ciphers','data-ciphers-fallback','auth','verb','reneg-sec','tun-mtu','mssfix','explicit-exit-notify','auth-nocache','fast-io','pull','tls-client','tls-version-min','key-direction','setenv','redirect-gateway','redirect-private','block-outside-dns','ignore-unknown-option','pull-filter','ping','ping-restart','connect-retry','connect-timeout','sndbuf','rcvbuf','disable-dco','script-security','up','down','verify-x509-name'}
+    # Reject scripts even if present in vendor templates; no silent execution.
+    vendor_hooks=[['script-security','2'],['up','/etc/openvpn/update-resolv-conf'],['down','/etc/openvpn/update-resolv-conf'],['setenv','CLIENT_CERT','0']]
+    forbidden={'script-security','up','down','setenv'}
+    for a in directives:
+        if a in vendor_hooks:
+            continue
+        if a[0] not in allowed or a[0] in forbidden:
+            raise ValueError('Unsupported directive: '+a[0])
+    def vals(k):
+        return [a[1:] for a in directives if a[0]==k]
+    protocols={'tcp':'tcp','tcp-client':'tcp','tcp4':'tcp','tcp4-client':'tcp','udp':'udp','udp4':'udp'}
+    proto=vals('proto')
+    if len(proto)!=1 or len(proto[0])!=1 or proto[0][0] not in protocols:
+        raise ValueError('Select TCP or UDP (IPv4) in Proton Downloads')
+    protocol=protocols[proto[0][0]]
+    if vals('dev')!=[['tun']] or vals('remote-cert-tls')!=[['server']] or vals('auth-user-pass')!=[[]]:
+        raise ValueError('Expected tun, server certificate verification and password authentication')
+    candidates=[]
+    ports=[]
+    for a in vals('remote'):
+        if len(a)==3 and protocols.get(a[2])==protocol:
+            a=a[:2]
+        if len(a)!=2:
+            raise ValueError('Expected IPv4 remote and port matching the profile protocol')
+        addr=ipaddress.IPv4Address(a[0])
+        if not addr.is_global:
+            raise ValueError('Remote must be a public IPv4 address')
+        if not re.fullmatch(r'[0-9]{1,5}',a[1]) or not 1<=int(a[1])<=65535:
+            raise ValueError('Invalid remote port')
+        candidates.append(str(addr))
+        ports.append(int(a[1]))
+    if len(set(candidates))!=1:
+        raise ValueError('Choose a single-server Proton configuration')
+    ports=list(dict.fromkeys(ports))
+    port=443 if protocol=='tcp' and 443 in ports else ports[0]
+    endpoint={'address':candidates[0],'protocol':protocol,'port':port,'ports':ports}
+    # Preserve the expected Proton cryptographic parameters, reject incompatible files.
+    if vals('cipher') and vals('cipher')!=[['AES-256-GCM']]:
+        raise ValueError('Unsupported cipher')
+    extra=''
+    names=vals('verify-x509-name')
+    if names:
+        if len(names)!=1 or len(names[0])!=2 or names[0][1]!='name' or not re.fullmatch(r'[A-Za-z0-9.-]+',names[0][0]):
+            raise ValueError('Unsupported server identity')
+        extra+='verify-x509-name '+names[0][0]+' name\n'
+    auth=vals('auth')
+    if auth:
+        if auth not in ([['SHA256']],[['SHA512']]):
+            raise ValueError('Unsupported auth digest')
+        extra+='auth '+auth[0][0]+'\n'
+    return endpoint,{k:'\n'.join(v)+'\n' for k,v in blocks.items()},extra
+def atomic(path,data,mode):
+    fd,tmp=tempfile.mkstemp(dir=path.parent,prefix='.vpn-apps-')
+    try:
+        with os.fdopen(fd,'w') as f:
+            f.write(data)
+            os.fchmod(f.fileno(),mode)
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+def endpoint(name):
+    if not NAME.fullmatch(name):
+        raise ValueError('Invalid location')
+    raw=registry()[name]
+    if isinstance(raw,str):
+        raw={'address':raw,'protocol':'tcp','port':443,'ports':[443]}
+    address=str(ipaddress.IPv4Address(raw['address']))
+    proto=raw['protocol']
+    port=raw['port']
+    ports=raw['ports']
+    if not ipaddress.IPv4Address(address).is_global or proto not in ('tcp','udp') or type(port) is not int or not 1<=port<=65535 or not isinstance(ports,list) or any(type(x) is not int or not 1<=x<=65535 for x in ports):
+        raise ValueError('Invalid endpoint metadata')
+    data=dict(address=address,protocol=proto,port=port,ports=ports)
+    if 'tuning' in raw:
+        data['tuning']=validate_tuning(raw['tuning'],proto)
+    return data
+def validate_tuning(data,proto):
+    if not isinstance(data,dict) or set(data)-{'nodelay','mtu','sndbuf','rcvbuf'}:
+        raise ValueError('Invalid tuning fields')
+    result={}
+    for key,value in data.items():
+        if key=='nodelay':
+            if type(value) is not bool or (value and proto!='tcp'):
+                raise ValueError('TCP_NODELAY requires TCP')
+            if value:
+                result[key]=True
+        else:
+            low,high=(1280,1500) if key=='mtu' else (16384,1048576)
+            if type(value) is not int or (value!=0 and not low<=value<=high):
+                raise ValueError('Invalid '+key)
+            if value:
+                result[key]=value
+    return result
+
+def set_tuning(name,payload):
+    data,_=config_endpoint(name)
+    tune=validate_tuning(json.loads(payload),data['protocol'])
+    if tune:
+        data['tuning']=tune
+    else:
+        data.pop('tuning',None)
+    reg=registry()
+    reg[name]=data
+    atomic(REG,json.dumps(reg,indent=2)+'\n',0o644)
+    print('Connection tuning saved: '+name)
+
+def config_endpoint(name):
+    data=endpoint(name)
+    cfg=BASE/f'Proton-{name}.ovpn'
+    text=trusted_file(cfg).read_text()
+    remotes=[]
+    protocols=[]
+    for line in text.splitlines():
+        a=shlex.split(line,comments=True)
+        if not a:
+            continue
+        if a[0]=='remote':
+            remotes.append(a[1:])
+        if a[0]=='proto':
+            protocols.append(a[1:])
+    allowed={'tcp':(['tcp'],['tcp-client'],['tcp4'],['tcp4-client']),'udp':(['udp'],['udp4'])}
+    if len(remotes)!=1 or len(remotes[0])!=2 or remotes[0][0]!=data['address'] or len(protocols)!=1 or protocols[0] not in allowed[data['protocol']]:
+        raise ValueError('Configuration endpoint mismatch')
+    return data,text
+
+def set_port(name,port):
+    data,_=config_endpoint(name)
+    if not re.fullmatch(r'[0-9]{1,5}',port) or not 1<=int(port)<=65535:
+        raise ValueError('Invalid port')
+    data['port']=int(port)
+    reg=registry()
+    reg[name]=data
+    atomic(REG,json.dumps(reg,indent=2)+'\n',0o644)
+    print('Connection port saved: '+name+' '+data['protocol'].upper()+' '+port)
+
+def runtime_config(name,destination,port=None):
+    data,text=config_endpoint(name)
+    if port is not None:
+        if not re.fullmatch(r'[1-9][0-9]{0,4}',str(port)) or not 1<=int(port)<=65535:
+            raise ValueError('Invalid connection port override')
+        data['port']=int(port)
+    lines=[]
+    tune=data.get('tuning',{})
+    overrides={'mtu':'tun-mtu','sndbuf':'sndbuf','rcvbuf':'rcvbuf'}
+    for line in text.splitlines():
+        a=shlex.split(line,comments=True)
+        if a and a[0]=='remote':
+            line=f"remote {data['address']} {data['port']}"
+        if a and any(k in tune and a[0]==opt for k,opt in overrides.items()):
+            continue
+        # Preserve unrelated flags in legacy root-owned profiles; add explicit flag only if needed.
+        lines.append(line)
+    for key,opt in overrides.items():
+        if key in tune:
+            lines.append(f'{opt} {tune[key]}')
+            if key in ('sndbuf','rcvbuf'):
+                lines.append(f'pull-filter ignore "{opt} "')
+    if tune.get('nodelay') and not any('TCP_NODELAY' in shlex.split(x,comments=True)[1:] for x in lines if shlex.split(x,comments=True)[:1]==['socket-flags']):
+        lines.append('socket-flags TCP_NODELAY')
+    atomic(pathlib.Path(destination),'\n'.join(lines)+'\n',0o600)
+
+def edit_location(op,args):
+    reg=registry()
+    if len(args)!=(2 if op=='rename' else 1):
+        raise ValueError('Invalid arguments')
+    old=args[0]
+    if not NAME.fullmatch(old) or old not in reg:
+        raise ValueError('Unknown location')
+    src=BASE/f'Proton-{old}.ovpn'
+    if not src.is_file():
+        raise ValueError('Missing configuration')
+    # Keep certificate files untouched: original NetworkManager exports may share them.
+    if op=='rename':
+        new=args[1]
+        if not NAME.fullmatch(new) or new.casefold() in {n.casefold() for n in reg}:
+            raise ValueError('Invalid or duplicate name')
+        dst=BASE/f'Proton-{new}.ovpn'
+        if dst.exists():
+            raise ValueError('Destination already exists')
+        addr=reg.pop(old)
+        reg[new]=addr
+        src.rename(dst)
+        try:
+            atomic(REG,json.dumps(reg,indent=2)+'\n',0o644)
+        except Exception:
+            dst.rename(src)
+            raise
+        print('Renamed '+new)
+    else:
+        # Preserve a root-only backup; no certificate or global KDE profile deletion.
+        backup=BASE/(src.name+'.removed-'+uuid.uuid4().hex[:12])
+        reg.pop(old)
+        src.rename(backup)
+        try:
+            atomic(REG,json.dumps(reg,indent=2)+'\n',0o644)
+        except Exception:
+            backup.rename(src)
+            raise
+        print('Removed '+old)
+def require_admin():
+    if os.geteuid() != 0:
+        raise ValueError('Administrator required')
+
+
+def main():
+    require_admin()
+    op=sys.argv[1]
+    if op=='endpoint':
+        d=endpoint(sys.argv[2])
+        print(d['address'],d['protocol'],d['port'])
+        return
+    if op=='set-port':
+        set_port(sys.argv[2],sys.argv[3])
+        return
+    if op=='set-tuning':
+        if len(sys.argv)!=4 or len(sys.argv[3])>512:
+            raise ValueError('Invalid tuning arguments')
+        set_tuning(sys.argv[2],sys.argv[3])
+        return
+    if op=='runtime-config':
+        if len(sys.argv) not in (4,5):
+            raise ValueError('Invalid runtime-config arguments')
+        runtime_config(sys.argv[2],sys.argv[3],sys.argv[4] if len(sys.argv)==5 else None)
+        return
+    if op in ('rename','remove'):
+        edit_location(op,sys.argv[2:])
+        return
+    if op!='import':
+        raise ValueError('Unknown operation')
+    data=json.loads(sys.stdin.read(120001))
+    name=data['name']
+    if not isinstance(name,str) or not NAME.fullmatch(name):
+        raise ValueError('Name: 1–40 letters, digits, hyphens or underscores')
+    reg=registry()
+    ep,blocks,extra=parse(data['profile'])
+    addr=ep['address']
+    port=ep['port']
+    proto='tcp-client' if ep['protocol']=='tcp' else 'udp4'
+    if name.casefold() in {n.casefold() for n in reg}:
+        raise ValueError('Location already exists; choose a different name')
+    BASE.mkdir(mode=0o700,exist_ok=True)
+    ca=BASE/f'Proton-{name}-ca.pem'
+    tls=BASE/f'Proton-{name}-tls-crypt.pem'
+    cfg=BASE/f'Proton-{name}.ovpn'
+    if cfg.exists():
+        raise ValueError('Profile file already exists')
+    if ca.exists() or tls.exists():
+        suffix=uuid.uuid4().hex[:12]
+        ca=BASE/f'Proton-{name}-{suffix}-ca.pem'
+        tls=BASE/f'Proton-{name}-{suffix}-tls-crypt.pem'
+    try:
+        atomic(ca,blocks['ca'],0o600)
+        atomic(tls,blocks['tls-crypt'],0o600)
+        atomic(cfg,f'client\nremote {addr} {port}\ndev tun\nproto {proto}\nnobind\nresolv-retry infinite\nremote-cert-tls server\nca {ca}\ntls-crypt {tls}\nauth-user-pass\ncipher AES-256-GCM\ndata-ciphers AES-256-GCM\nreneg-sec 0\ntun-mtu 1500\nmssfix 0\nuser nm-openvpn\ngroup nm-openvpn\nverb 3\npersist-tun\npull-filter ignore ifconfig-ipv6\npull-filter ignore route-ipv6\n'+extra,0o600)
+        reg[name]=ep
+        atomic(REG,json.dumps(reg,indent=2)+'\n',0o644)
+    except Exception:
+        for p in (ca,tls,cfg):
+            p.unlink(missing_ok=True)
+        raise
+    print('Imported '+name)
+if __name__=='__main__':
+    try:
+        main()
+    except (ValueError,KeyError,OSError,IndexError) as e:
+        print(str(e),file=sys.stderr)
+        sys.exit(1)

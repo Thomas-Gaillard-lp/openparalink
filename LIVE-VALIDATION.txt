@@ -1,0 +1,88 @@
+Open ParaLink v2.3 — live Fedora acceptance checklist
+
+Use a normal, authorized network. Start with the two previously validated TCP
+443 locations. Keep the global KDE VPN disconnected. Close existing browser and
+Discord instances, including their tray processes. Use the same user for GUI and
+all test commands. No need to disable firewalld, SELinux, or the guard.
+
+0. Before installing, close isolated applications and stop all v2.0.2 connections
+   using Disconnect all or `sudo /usr/local/sbin/vpn-appsctl stop-all` if needed.
+   Quit the old tray manager. On startup after upgrade, Overview must be empty
+   even if namespaces remain from previous sessions.
+1. Click + Connection, choose Milano, slot 1 and TCP 443. Click + Connection
+   again, choose Marseille, slot 2 and TCP 443.
+   Both Overview rows must remain active. Check IPs for both, and from Konsole:
+   curl -4 -fsS --noproxy '*' --max-time 10 https://api.ipify.org; echo
+   sudo ip netns exec vpn-apps runuser -u "$USER" -- curl -4 -fsS --noproxy '*' --max-time 10 https://api.ipify.org; echo
+   sudo ip netns exec vpn-apps-2 runuser -u "$USER" -- curl -4 -fsS --noproxy '*' --max-time 10 https://api.ipify.org; echo
+   Each isolated IP should be a VPN exit IP and differ from direct IP. Distinct
+   exit IPs are expected for the two different servers but can coincide with some
+   provider configurations; that alone does not establish a routing bug.
+2. Launch Discord via slot 1, Firefox via slot 2. In Firefox visit api.ipify.org;
+   verify against slot 2 IP. Inspect processes in the manager (best effort).
+   Test Discord voice, direct host traffic, and DNS in each slot.
+3. Start Performance on slots 1 and 2, inspect two separate graphs, export all.
+   Verify diagnostics show the matching namespace, port, PID and location.
+4. Disconnect slot 1 with Firefox still open in slot 2. Slot 2 and direct host
+   connectivity must continue. A numeric-address HTTPS probe in slot 1 must fail:
+   sudo ip netns exec vpn-apps runuser -u "$USER" -- curl -4 -fsS --noproxy '*' --max-time 8 https://1.1.1.1/cdn-cgi/trace
+   The disconnected row must disappear; the other row and selected status must
+   remain valid. It must NOT return a host IP or any successful HTTPS response. Also try DNS
+   (`getent ahostsv4 discord.com` inside slot 1) and verify it cannot send via the
+   direct link; caches may answer without proving connectivity. Discord in slot 1 must close automatically; Chromium in slot 2 remains open. Use + Connection and explicitly choose available slot 1 again, verify Discord. If the stopped probe returns data,
+   close affected applications, stop all tunnels and report the behavior.
+5. Simulate an unexpected failure using a disposable application and an explicitly verified OpenVPN PID from the chosen slot session. Do not use valuable work or privileged apps for testing. The app should remain open, numeric-IP HTTPS inside the affected namespace must fail, the other slot must work, and + Connection must refuse the occupied slot. Use Reconnect selected to restore the same location and port. Check that the app resumes traffic. If the tunnel restarts automatically, disable auto recovery for the test.
+6. Close slot 1 apps and disconnect only slot 1. Use + Connection, select slot 1,
+   a profile and another advertised destination port. Verify effective port in Overview,
+   diagnostics, log and performance; profile default and slot 2 must not change.
+7. On a network that permits UDP, start a UDP profile while a TCP slot is active.
+   Verify both. A blocked UDP connection or invalid credentials should not stop
+   a working TCP tunnel. Provider limits may affect concurrent connections.
+8. Check manual/automatic recovery of only the failed slot; explicit Disconnect must not auto-reconnect. Check that the sidebar indicates healthy, failed, uncertain and pending recovery correctly. Do not kill unrelated processes.
+9. Disconnect all, quit manager, reboot; reconnect both from GUI. Test installer
+   refusal with a tunnel active and graphical uninstall/keep profiles on a test
+   system. Retain the previous installer until all important checks pass.
+
+v2.1 UI qualification (no extra network traffic from the process observations):
+- Open tray with two healthy connections; each location must have a green shield.
+  Compare against sidebar and Overview. Click a tray entry and verify selection.
+- With a disposable app, repeat unexpected failure in step 5 and open tray: the
+  failed/recovering/unknown slot must not be green once the probe/state changes;
+  the unaffected slot stays green. Verify recovery and manual row removal.
+- Test Settings tabs, app observation labels, profile summaries, report search,
+  copy/save, and Performance at desktop and laptop DPI scales. No visible match
+  must not be interpreted as proof the application stopped.
+- Further security qualification (not performed in the build environment):
+  inspect DNS/IPv6 packet leakage on the host uplink, firewall service reload and
+  restart, suspend/resume, Wi-Fi/Ethernet switching, manager exit/crash, delegated
+  host processes/portals, and longer stability tests. Use disposable apps and
+  compare isolated numeric-IP HTTPS and direct probes after each disturbance.
+  Do not disable the firewall or SELinux. A static configuration check is not a
+  substitute for packet capture and independent security review.
+
+v2.1.1+ explicit exit: connect two locations, launch apps in both and keep a direct
+app open. Start performance monitoring if desired. Hide the window, then select
+Quit manager from the tray. Cancel the confirmation once; both tunnels must stay
+up. Repeat and cancel sudo (if prompted); the manager must remain open. Retry,
+authorize and check that both isolated apps close and both OpenVPN processes stop,
+while the direct app stays open. Reopen manager: Overview must show no active
+connections. Retained guarded namespaces are expected. Test quitting when idle.
+
+Rebrand acceptance: upgrade from v2.1.1 after secure quit; verify a single Open
+ParaLink menu entry, new icon, preserved profiles/preferences/KWallet and migrated
+autostart. Connect two locations, launch apps, quit from tray and check namespace
+processes are gone. Verify uninstall with retained profiles.
+
+V2.4 CROSS-DISTRIBUTION TEST ADDENDUM
+Before package installation, record distribution/version, desktop, kernel,
+OpenVPN version, firewalld version, and whether UFW or another host firewall
+is active. Do not remove or disable an existing firewall for this test.
+Use a test system already approved for firewalld. Review DISTRIBUTIONS.txt.
+For Debian/Mint: verify dependency resolution using apt simulation, install
+native package, confirm menu launcher and normal-user execution, import
+profiles, test Secret Service save/read/reconnect (no plaintext storage), run
+two tunnels, DNS and HTTPS probes, shutdown and package removal. Preserve
+profiles on removal. For Arch and RPM, build natively before repeating tests.
+When sharing a report, redact IPs if desired, credentials, personal paths,
+profile contents, certificates and keys. Include version, distro, desktop,
+steps to reproduce, expected/observed result, and a sanitized diagnostics log.

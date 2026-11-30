@@ -1,0 +1,114 @@
+OPEN PARALINK 2.3 — INTERNAL SECURITY REVIEW
+============================================
+
+Scope and assurance
+-------------------
+This is a source review and targeted hardening pass on v2.2, not an external
+penetration test or a certification. The prior v2.1.1/v2.0.2 runtime results were
+reported by the project owner. The new implementation has been exercised using
+local unit tests and simulated networking; real kernel networking, Fedora KDE,
+SELinux and cross-distribution installation are still release gates. Do not rely
+on this application as the sole protection of a person in a high-risk situation.
+
+Threat model
+------------
+Protect ordinary applications launched inside managed network namespaces from
+unintended direct IPv4 fallback when OpenVPN disconnects. Protect privileged
+operations from accidental wrong-slot actions and unsafe imported profiles.
+The administrator, installed root-owned helpers, kernel, OpenVPN and configured
+VPN server are trusted. A malicious local administrator, compromised kernel or
+app deliberately delegating networking to an outside process is out of scope.
+
+Reviewed findings and disposition
+---------------------------------
+1. Output guard only checked by name (addressed).
+   New verification compares the live numeric nft listing with the narrow
+   default-drop output chain, including the actual address, protocol, port and
+   permitted service UID. Unrecognized syntax fails verification; it is not
+   treated as healthy. Launch is refused if the check fails. The health worker
+   skips its external probes on a failed check and discards results if the guard
+   changes before publication. This is a point-in-time check, not continuous
+   enforcement against privileged firewall modification. It does not repair or
+   quarantine an already-running app if an administrator deletes its guard.
+   Verify the listing format with real nft versions before declaring support.
+2. Initial network path enabled before the guard (addressed).
+   For a new namespace the veth stays down until guard installation, IPv6
+   disable flags and guard verification succeed. Explicit disconnect lowers
+   vpn-peer before stopping OpenVPN, retains the guard, and closes resident
+   apps. Recovery leaves apps alive and re-enables the peer only after verification.
+3. Original namespace trusted by name (partially addressed).
+   All new slots get inode markers. Existing slot 1 is adopted only with the
+   dedicated firewall marker, expected host/peer addresses and existing guard.
+   This is a compatibility heuristic for historical installs, not proof of
+   provenance. Do not manually create resources using the reserved identifiers.
+4. OpenVPN termination with bare PID (addressed).
+   Open a pidfd before checking expected executable and namespace; signal the
+   descriptor, not a recycled PID. The existing app shutdown also uses pidfds.
+   A mismatch or timeout leaves the slot reserved. No force-kill of root daemon.
+5. Root-created files and inherited permissions (addressed in selected paths).
+   Default umask 077; public resolver/status files keep explicit 0644. Refuse
+   writable or foreign DNS directories, symlink/hardlink log targets, unsafe
+   profile directory, profile and registry metadata. New VPN logs mode 0600.
+   No sudoers policy added. Root OpenVPN config references and legacy root-owned
+   certificates remain trusted administrator inputs. Installer and its unsigned
+   source are trusted at authorization time; do not run untrusted installers.
+6. Probe environment (addressed).
+   Explicit curl --disable as first option, no proxy, unprivileged user, fixed
+   HTTPS destinations and bounded timeout. Root Python helpers ignore Python
+   environment/user-site configuration (-Es). Probes are not evidence of every
+   socket's route. Periodic health reports still disclose basic connection
+   metadata to local users through intentionally readable /run files.
+7. Preference writes (addressed).
+   Private atomic replace avoids truncating preferences on partial writes. No
+   credentials are stored in that file. KWallet or Secret Service stores credentials when requested (since v2.4).
+8. App identity and external delegation (open limitation).
+   A namespace controls its own sockets, not sockets opened by D-Bus services,
+   Flatpak portals, browser single-instance processes, or user helpers outside
+   it. Process observation is best-effort. Close prior app instances and test
+   the actual workload. No anonymity guarantee or hostile-app sandbox claim.
+9. Host firewall and shared resources (open qualification).
+   Firewalld/NAT policy is shared; historic registered endpoint allowances may
+   remain in it. The per-namespace nft output guard is the principal restriction.
+   Do not assume host firewall alone is sufficient if namespace guard is removed.
+   Test firewalld reload/restart, suspend/resume, route changes and long sessions
+   on a disposable workload; no host firewall shutdown is performed by tests.
+10. Credentials and external services (open limitations).
+    OpenVPN credentials are sent through stdin and private transient files;
+    traps remove them on normal exit/error. SIGKILL or abrupt power failure can
+    leave temporary files until reboot; root-only /run limits visibility.
+    OpenVPN may cache credentials in memory for reconnect. IP/DNS/ICMP probes
+    contact external services (documented); no telemetry or account backend.
+11. Distribution (open release gate).
+    Fedora 44+ and OpenVPN 2.7+ remain the baseline. Debian/Mint and Arch need
+    native dependency, account, firewall and OpenVPN compatibility work; package
+    recipe updates do not imply successful package builds. GPL-3.0-or-later
+    remains declared. Review dependency licensing before wider distribution.
+
+Verification matrix
+-------------------
+Local: parsing, file permissions, real unprivileged DNS file read, guard syntax
+and rejection, actual pidfd signal to a disposable process with simulated proc
+metadata, simulated controller startup/teardown and cross-slot isolation.
+Live: use LIVE-VALIDATION.txt and tests/qualify-live.sh for the checks below.
+
+  A. Two simultaneous TCP tunnels and a supported UDP profile on an authorized
+     network; compare browser and namespace IPs and independent app processes.
+  B. Normal stop and forced daemon exit with a disposable app. Numeric IPv4
+     HTTPS, DNS and IPv6 probes must fail while the affected tunnel is stopped;
+     other tunnels and direct host connection must continue. Reconnect same slot.
+  C. Observe each host veth with tcpdump. Only the configured outer endpoint
+     and transport should carry IPv4 data; ARP is expected. No direct DNS or IPv6
+     Internet traffic should appear. Capture from the first connection through
+     loss/recovery, not just a steady-state snapshot. Protect/delete captures.
+  D. Repeat while suspending/resuming and changing link, then restart firewalld
+     in a controlled environment (can disrupt unrelated network workloads).
+  E. Kill the GUI without disconnecting: namespaces must remain guarded; restart
+     the GUI and verify state adoption, then explicit Quit must close all apps.
+  F. Launch an app with an existing direct instance and check actual browser IP
+     and helper processes. Delegation outside the namespace is a documented risk.
+  G. Exercise all eight slots subject to provider limits, monitor CPU/RAM, run
+     several hours, then quit; inspect process lists and remaining private files.
+
+Record OS, desktop, kernel, OpenVPN, nftables and firewalld versions, test inputs
+and observations. A failed or untested case is not a pass. Before public stable
+release, obtain independent review and qualify each supported distribution.

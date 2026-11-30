@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin
+[[ $EUID == 0 ]] || exit 1
+zone=vpnapps; policy=vpnapps-out
+# Query permanent configuration, not error status from a list of unrelated zones.
+z=0; p=0
+firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -Fxq "$zone" && z=1
+firewall-cmd --permanent --get-policies | tr ' ' '\n' | grep -Fxq "$policy" && p=1
+if (( z && p )); then
+ [[ -f /var/lib/vpn-apps/firewall-owned ]] || { echo 'Existing firewall names vpnapps/vpnapps-out are not owned by this manager; refusing to alter them.' >&2; exit 1; }
+ # If a previous reload was interrupted, restore runtime policy.
+ if ! firewall-cmd --info-policy="$policy" >/dev/null 2>&1; then firewall-cmd --reload; fi
+ exit 0
+fi
+if (( z || p )); then echo 'Partial existing vpnapps firewall setup; refusing to overwrite it. Review with administrator.' >&2; exit 1; fi
+# Only roll back objects created by this invocation.
+created_zone=0; created_policy=0
+rollback(){
+ if (( created_policy )); then firewall-cmd --permanent --delete-policy="$policy" >/dev/null || true; fi
+ if (( created_zone )); then firewall-cmd --permanent --delete-zone="$zone" >/dev/null || true; fi
+ rm -f /var/lib/vpn-apps/firewall-owned
+}
+trap rollback ERR
+firewall-cmd --permanent --new-zone="$zone"; created_zone=1
+firewall-cmd --permanent --zone="$zone" --set-target=DROP
+firewall-cmd --permanent --new-policy="$policy"; created_policy=1
+firewall-cmd --permanent --policy="$policy" --add-ingress-zone="$zone"
+firewall-cmd --permanent --policy="$policy" --add-egress-zone=ANY
+firewall-cmd --permanent --policy="$policy" --set-target=DROP
+firewall-cmd --permanent --policy="$policy" --add-masquerade
+# Root-owned marker identifies the two dedicated objects for uninstall.
+install -d -m 700 /var/lib/vpn-apps
+firewall-cmd --reload
+printf '%s\n' 'fresh-policy' > /var/lib/vpn-apps/firewall-owned
+trap - ERR

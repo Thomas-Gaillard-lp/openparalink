@@ -1,0 +1,50 @@
+OPEN PARALINK v2.3 — USER GUIDE
+
+Installation: conventional Fedora 44+ KDE, OpenVPN 2.7+. Close isolated apps,
+disconnect all tunnels, quit manager and run the supplied graphical installer as
+your regular user. Approve Polkit. Profiles and credentials are preserved.
+See README.txt for details, migration, uninstall and source tests.
+
+1. Locations: import an IPv4 OpenVPN TCP or UDP .ovpn profile from your provider.
+   Import only trusted files; the importer accepts a restricted set of directives.
+   Check the imported protocol, port and whether the profile is initialized.
+2. Overview: + Connection adds an independent tunnel. Pick profile and port.
+   A port is the provider's destination port, not inbound port forwarding.
+   Up to eight slots, subject to provider limits. Select a row for detailed status
+   and uptime. Check IPs compares the selected tunnel against the direct connection.
+3. Applications: add a simple executable, select it, choose a connection and
+   launch. Saved VPN preferences filter eligible connections. Close any existing
+   instances first. Observed process matches refresh periodically; they are
+   advisory, not proof of protection. “No visible match” is not “not running”.
+4. Tray: right-click for individual connection shields and quick actions. Green
+   = recent unprivileged application health probe successful; red = failure;
+   blue = recovery pending; amber = unverified or incomplete disconnect; gray
+   = no connection. Health is sampled, not instantaneous. Click a location to
+   select it in the main window. The same states appear in the sidebar.
+5. Settings: General covers credentials/startup; Connection covers per-profile
+   ports and selected effective port; Advanced covers optional tuning; Security
+   covers recovery and explains mandatory isolation. Keep defaults if unsure.
+6. Diagnostics: choose a slot, including inactive history. Open VPN log,
+   Application log or Diagnostics. Search, copy or save a snapshot; review private
+   data before sharing. The security inspection provides raw evidence only.
+7. Performance: select a slot and start a monitoring session. Independent slots
+   can be monitored concurrently. Compare p95, loss and jitter as well as mean.
+   ICMP latency is not game or voice latency; a filtered probe is not proof of
+   application packet loss. Export CSV/JSON for your own analysis.
+8. Unexpected VPN loss: apps remain open in the guarded namespace and should
+   lose connectivity until the same tunnel is restored. Use Reconnect selected
+   or opt-in automatic recovery. Keep the manager running for recovery.
+9. Intentional disconnection: save your work first; all unprivileged apps in that
+   namespace are closed, potentially forcibly after a grace period. Other slots
+   remain independent. An incomplete disconnect reserves the slot. Retry after
+   closing remaining processes. Quit manager disconnects all managed tunnels and
+   closes their applications before exiting. Save work and authorize sudo if
+   requested. If shutdown fails or authorization is cancelled, the manager stays
+   open. Closing the main window with a tray available merely hides it.
+
+Troubleshooting: if a tunnel initializes but applications cannot resolve names,
+check the DNS/HTTPS/IP health indicators and Diagnostics. Resolver configuration
+files must be root:root 0644. Do not change permissions of provider credentials.
+Do not disable SELinux or the firewall. If UDP fails, try a supported TCP profile
+on an authorized network. If application launch fails, close existing instances,
+verify the target and inspect process and application logs.

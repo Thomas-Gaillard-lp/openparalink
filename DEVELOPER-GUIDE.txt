@@ -1,0 +1,107 @@
+OPEN PARALINK — DEVELOPER GUIDE (2.4)
+====================================
+GPL-3.0-or-later. This guide describes the existing design; it is not a request
+to replace the tested implementation with a new architecture.
+
+Start here
+----------
+  manager.py                  Qt coordinator, pages, state reconciliation,
+                              user dialogs, sudo worker and shutdown lifecycle.
+  askpass.py / vpn_apps_brand.py
+                              Desktop authorization UI and status/brand icons.
+  vpn_apps_app_list.py        Application row renderer and selection.
+  vpn_apps_catalog.py         Desktop metadata, preferences and atomic writes.
+  vpn_apps_instances.py       Fixed slot resource identifiers, state validation,
+                              recovery targets and privileged pidfd termination.
+  vpn_apps_status.py          Health report reader, app observations, formatting.
+  vpn_apps_recovery.py        Pure bounded-retry state machine.
+  vpn-appsctl                 Privileged controller; one global mutation lock.
+  vpn-apps-locations          Restricted profile parser, registry and runtime
+                              config generation. Imported directives rebuilt.
+  vpn-apps-firewall           Dedicated firewalld policy installation.
+  vpn_apps_guard.py           Strict verification of the generated nft chain.
+  vpn-apps-monitor            Privileged health publication; external probes
+                              execute as the unprivileged connecting user.
+  vpn_apps_performance.py     Probe sampler and reusable numerical statistics.
+  vpn_apps_performance_ui.py  Qt graph, bounded run history and report export.
+  install*.sh / uninstall*.sh Standalone two-stage installer and cleanup.
+  packaging/                  Installer generator, native stage and package recipes.
+  tests/                      Unit and simulated backend regression tests.
+
+Connection lifecycle
+--------------------
+GUI -> sudo/askpass -> controller --slot N start-new LOCATION [PORT]
+  1. Validate slot, root ownership and endpoint; take global operation lock.
+  2. Refuse occupied slots and global NetworkManager VPN. Build private temporary
+     config and auth files. Stop an old daemon only on same-slot recovery path.
+  3. Create or inspect the slot namespace, address pair and ownership marker.
+  4. Install restrictive nft guard; disable IPv6; verify before bringing links up.
+  5. Bind the dedicated host zone, configure DNS, start OpenVPN, record the
+     immutable session endpoint and process identity; publish initial health.
+  6. The detached health worker checks process identity, guard and connectivity.
+  7. App launch resolves a target in UI, then checks the target identity and guard
+     again under the privileged lock. The app runs as the normal user.
+  8. Unexpected loss preserves the namespace, guard and apps. Bounded recovery
+     retries use the same location and effective port. Manual stop lowers the
+     peer, terminates the daemon by pidfd, then closes resident user processes.
+  9. Explicit Quit uses stop-all and waits for success. X only hides to tray.
+
+State and file ownership
+------------------------
+Keep legacy vpn-apps paths for backward compatibility. Slot 1 is vpn-apps;
+slots 2-8 are vpn-apps-N. /run state is root-published and read-only to the GUI;
+PID files and ownership markers are private. Public metadata is deliberately
+0644, not a secret store. /etc/vpn-apps is private root configuration. Two DNS
+files for each namespace are public, 0644, in a root-owned 0755 directory.
+Never broadly chmod /etc/vpn-apps to fix DNS. No state file supplied by the UI
+can authorize a privileged operation. Preserve the global mutation lock, while
+performance sampling has its own per-slot locks. Never delete a namespace with
+resident processes. Keep user credentials out of argv and logs.
+
+Coding conventions
+------------------
+Use four-space Python indentation, one statement per line where practicable,
+clear names, small pure functions and docstrings. Explain security invariants
+and non-obvious decisions; do not comment every obvious assignment. Keep shell
+commands argument-quoted, fixed path/slot validation, errors checked explicitly.
+Avoid shell=True in Python. Never expand untrusted desktop Exec strings as root.
+Prefer read-only snapshots, avoid network calls on the Qt thread, and update Qt
+widgets only on the GUI thread. Do not make network behaviour changes in cosmetic
+commits. This release expands compact Python statements and adds structure, but
+manager.py still has a substantial Qt coordinator and some long construction
+lines; a full widget decomposition is deferred until cross-distro validation.
+
+Development and testing
+-----------------------
+  PYTHONPATH=. python3 -m unittest discover -s tests -v
+  python3 -m compileall -q .
+  bash -n vpn-appsctl
+  python3 packaging/build-installer.py ../Open-ParaLink-v2.3-Installer.run
+Some ownership and simulated controller tests require root and skip otherwise.
+Run the full suite in an isolated development environment (not a production
+system). Simulated backend tests use temporary directories and mock network
+commands rather than modifying real networking. The pidfd test signals only a
+sleep subprocess it creates. Tests do not certify packet-level security.
+
+For live testing, use the acceptance checklist and qualify-live.sh. Never run
+disruptive firewall or VPN failure tests on critical workloads. Avoid putting
+credentials or personal IP addresses in bug reports. Record actual test results,
+including failures. Do not claim support for untested distributions.
+
+Packaging notes
+---------------
+The native package recipe is experimental; v2.4 will address distro-specific
+OpenVPN versions, service accounts, dependencies, desktop credential storage,
+firewalld integration and installer paths. Maintain the standalone Fedora .run
+fallback until package transactions have been validated. Do not bundle VPN
+provider secrets, external certificates belonging to users, or caches.
+
+Native packaging (v2.4)
+-----------------------
+All native recipes share packaging/stage-native.py. Native installs use
+/usr/lib/openparalink; standalone Fedora uses the established /usr/local
+layout. The controller explicitly refuses mixed installations. Package scripts
+retain runtime profiles and never delete package-owned executables themselves.
+Do not use a package manager to upgrade while the GUI or a tunnel is running.
+The controller checks OpenVPN version and competing firewalls before
+creating a namespace. Fedora remains the only previously validated platform.

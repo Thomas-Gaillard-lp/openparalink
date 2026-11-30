@@ -1,0 +1,46 @@
+OPEN PARALINK v2.3 — SECURITY NOTES / RELEASE QUALIFICATION
+
+Scope: per-application IPv4 routing using Linux network namespaces, OpenVPN,
+separate resolver configuration, nftables and a shared Firewalld/NAT policy.
+Each namespace's guard defaults to DROP and admits loopback, tun0 and only the
+configured outer endpoint for the privileged VPN process. IPv6 is disabled
+inside isolated namespaces. The guard is independent of the desktop manager.
+Unexpected loss retains the guard; explicit disconnect closes resident apps.
+No automatic direct fallback is intended. Do not disable the guard or SELinux.
+
+A green shield means a recent matching unprivileged connectivity check passed.
+It does NOT mean all application traffic is proven isolated. Health checks are
+periodic. App observations use visible same-user process names and namespace
+metadata; name matches are not identity guarantees. IPC, D-Bus, desktop portals,
+existing instances, native launchers, browser helpers and malicious applications
+can delegate networking to host processes outside the managed namespace. VPNs do
+not provide anonymity by themselves. This software has no independent security
+audit and is not recommended as a sole protection for high-risk users.
+
+Real v2.0.2 acceptance reported by the project owner: simultaneous TCP tunnels,
+independent IPv4 exit addresses, application namespaces (including Chromium),
+DNS, intentional shutdown, independent continuation, unexpected failure and
+reconnection worked. These are user-reported tests, not external certification.
+See LIVE-VALIDATION.txt for the exact repeatable qualification steps. Further
+work before public stable release: IPv6 and DNS leak capture, firewall reload and
+restart, suspend/resume, link switching, manager crash, portal/IPC behaviour,
+provider limits, long sessions, install/uninstall and native RPM transaction.
+Perform disruptive tests on a disposable workload and authorized network only.
+
+Diagnostics are snapshots, and the extra security inspection is read-only. Check
+that the output chain has default drop, permitted interfaces are limited, the
+outer endpoint matches the selected profile, IPv6 disable flags are 1, and DNS
+files are correct. Verify actual traffic separately; do not infer packet-level
+protection solely from configuration output.
+
+Distribution: development release candidate, unsigned installer and RPM recipe.
+Project source is licensed GPL-3.0-or-later (see LICENSE). This does not
+constitute a security audit or suitability for sensitive use. No telemetry added by v2.1; health
+and performance probes contact external services as documented in the README.
+
+v2.3 hardening: the live guard is compared with the recorded endpoint before
+launch and health probing. Unrecognized guard configurations fail verification;
+this is not continuous protection against root modifying firewall rules. New
+namespaces start with the peer down until the guard is installed, and intentional
+stop lowers the peer before stopping OpenVPN. See SECURITY-REVIEW.txt for the
+review findings, trust boundaries, remaining risks and qualification matrix.

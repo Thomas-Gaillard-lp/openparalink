@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pacman scriptlet failures do not necessarily abort a transaction. Perform the
+# documented preflight before pacman -U or -R, never rely on these hooks alone.
+post_install() {
+  /usr/lib/openparalink/native-setup.sh
+}
+post_upgrade() {
+  /usr/lib/openparalink/native-setup.sh
+}
+pre_remove() {
+  /usr/lib/openparalink/uninstall-root.sh keep
+}
