@@ -50,8 +50,61 @@ class TransportCompatibility(unittest.TestCase):
         import json
         state = self.fixture.read(); state['alternate_firewall'] = True
         self.fixture.state.write_text(json.dumps(state))
-        self.assertIn('alternate host firewall', self.fixture.call(1, 'start-new', 'Milano', ok=False).stdout)
+        self.assertIn('Conflicting active host firewall managers', self.fixture.call(1, 'start-new', 'Milano', ok=False).stdout)
         self.assertFalse(self.fixture.read()['ns'])
+
+    def configure(self, **kwargs):
+        import json
+        state = self.fixture.read(); state.update(kwargs)
+        self.fixture.state.write_text(json.dumps(state))
+
+    def test_ufw_preserved_and_no_firewalld_required(self):
+        self.configure(no_firewalld=True, ufw_active=True)
+        result = self.fixture.call(2, 'start-new', 'UDP', '51820')
+        self.assertIn('sudo ufw route allow in on vpn-host-2 from 10.203.0.6 to 146.70.182.34 port 51820 proto udp', result.stdout)
+        calls = self.fixture.read()['calls']
+        self.assertFalse(any(c[0]=='vpn-apps-firewall' or c[0]=='ufw' and c[1:]!=['status'] for c in calls))
+        self.assertEqual(self.fixture.read()['host_guards']['2'], ['146.70.182.34','udp','51820'])
+
+    def test_custom_nftables_no_firewalld(self):
+        self.configure(no_firewalld=True, alternate_firewall=True)
+        self.fixture.call(1, 'start-new', 'Milano')
+        self.assertFalse(any(c[0]=='vpn-apps-firewall' for c in self.fixture.read()['calls']))
+
+    def test_no_manager_forwarding_requires_explicit_admin_configuration(self):
+        self.configure(no_firewalld=True, forward_disabled=True)
+        result=self.fixture.call(1,'start-new','Milano',ok=False)
+        self.assertIn('IPv4 forwarding is disabled', result.stdout)
+        self.assertFalse(self.fixture.read()['ns'])
+        self.assertFalse(any(c[0]=='sysctl' and '-qw' in c for c in self.fixture.read()['calls']))
+
+    def test_plan_is_read_only(self):
+        result=self.fixture.call(8,'firewall-plan','Milano','8443')
+        self.assertIn('vpn-host-8 from 10.203.0.30 to 195.86.6.249 port 8443 proto tcp',result.stdout)
+        self.assertFalse(self.fixture.read()['ns'])
+
+    def test_host_guard_failure_blocks_start(self):
+        self.configure(fail_host_guard=1)
+        self.fixture.call(1,'start-new','Milano',ok=False)
+        calls=self.fixture.read()['calls']
+        self.assertNotIn(['ip','-n','vpn-apps','link','set','vpn-peer','up'], calls)
+        self.assertFalse(any(c[:5]==['ip','netns','exec','vpn-apps','openvpn'] for c in calls))
+
+    def test_missing_host_guard_refuses_launch_only_affected_slot(self):
+        self.fixture.start_two()
+        state=self.fixture.read(); state['host_guards'].pop('1')
+        import json
+        self.fixture.state.write_text(json.dumps(state))
+        self.fixture.call(1,'launch-for','Milano','/usr/bin/true',ok=False)
+        self.fixture.call(2,'launch-for','Marseille','/usr/bin/true')
+        self.assertEqual(self.fixture.read()['launches'][0][0], 'vpn-apps-2')
+
+    def test_guard_installed_before_peer_up_and_cleaned(self):
+        self.fixture.start_two()
+        calls=self.fixture.read()['calls']
+        self.assertLess(calls.index(['vpn_apps_host_guard.py','install','1','195.86.6.249','tcp','443']), calls.index(['ip','-n','vpn-apps','link','set','vpn-peer','up']))
+        self.fixture.call(1,'stop-all');self.fixture.call(1,'cleanup-all')
+        self.assertEqual(self.fixture.read()['host_guards'], {})
 
 
 class KeyringTests(unittest.TestCase):

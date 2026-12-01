@@ -1,4 +1,4 @@
-Open ParaLink v2.5.4 — distribution qualification candidate
+Open ParaLink v2.6.0 — distribution qualification candidate
 
 The .run installer is still Fedora 44+ KDE only. Native packaging uses
 /usr/lib/openparalink and /usr/bin/openparalink, with existing /etc/vpn-apps
@@ -8,16 +8,15 @@ and then install the native package. User preferences and KWallet are retained.
 
 Debian 12/13, Ubuntu 24.04+, Linux Mint 22+: target environments, not certified.
 Install only on a test desktop with NetworkManager, systemd, OpenVPN >=2.6,
-Python >=3.11, and an administrator-approved active firewalld configuration.
-The DEB intentionally lists firewalld as Suggests, not Depends: installing
-Open ParaLink must not automatically install a competing firewall. Firewalld
-is nevertheless a required runtime prerequisite. Mint commonly uses UFW.
-Do NOT disable UFW or install firewalld blindly;
-check with the administrator and use a VM/test system configured for firewalld.
-Review `apt -s install ./openparalink_2.5.4-1_all.deb` before installing. Package
+Python >=3.11, nftables and an administrator-approved forwarding policy.
+The DEB lists firewalld and UFW only as Suggests, not Depends. Existing firewall
+policies must remain intact. UFW/custom nftables/iptables are configuration
+targets, requiring pre-enabled IPv4 forwarding and exact transport permissions.
+Do not disable a firewall or set a broad forward-allow policy. See docs/FIREWALL.md.
+Review `apt -s install ./openparalink_2.6.0-1_all.deb` before installing. Package
 manager dependency installation can start services or propose firewall changes.
 Do not proceed if it would replace an existing firewall. Once approved:
-  sudo apt install ./openparalink_2.5.4-1_all.deb
+  sudo apt install ./openparalink_2.6.0-1_all.deb
   openparalink
   sudo apt remove openparalink
 The package keeps profiles even on removal. Do not delete the service account.
@@ -25,7 +24,7 @@ KDE uses KWallet when available; other desktops use Secret Service via
 secret-tool. If the keyring is unavailable, enter credentials manually.
 
 Fedora: the maintainer tested the native v2.5.2 RPM installation and runtime.
-The v2.5.4 update requires fresh runtime qualification. Build native RPM on
+The maintainer also validated v2.5.4 desktop lifecycle. v2.6.0 requires fresh runtime qualification. Build native RPM on
 Fedora with packaging/build-rpm.sh (rpm-build required). Review transactions.
 Existing native RPM users should quit the manager before upgrading; do not
 install the standalone .run over a package-managed installation.
@@ -39,7 +38,11 @@ removal. Before removal explicitly execute:
   sudo /usr/lib/openparalink/uninstall-root.sh keep
 Only if that succeeds, run `sudo pacman -R openparalink`.
 Do not install the package on a production system until runtime testing.
-Arch package support requires systemd, NetworkManager and firewalld.
+Arch package support requires systemd, NetworkManager and compatible nftables,
+OpenVPN and Python. Firewalld is optional. Rolling-release Arch systems should
+be fully updated with the normal distribution procedure; no partial upgrades.
+Derivatives with old packages, non-systemd init or unsupported capabilities may
+not qualify. Do not downgrade security requirements to make them install.
 
 The native packages are unsigned development artifacts. Never install from
 an untrusted source. For each family test clean installation, upgrade,
@@ -48,6 +51,7 @@ and uninstall. See LIVE-VALIDATION.txt. Cinnamon tray and Secret Service,
 older nftables rule rendering, OpenVPN 2.6 behaviour, package transaction
 hooks and kernel-level leak checks remain real-system acceptance tests.
 
-Arch beta: firewalld is a manually configured runtime prerequisite, not an
-automatically installed package dependency. The existing firewall must not be
-replaced without explicit administrator approval.
+Arch beta: use the existing firewall per docs/FIREWALL.md. For native package
+upgrades, run sudo /usr/lib/openparalink/native-preflight.sh first.
+No minimum distribution branding is assumed for native package compatibility;
+actual dependency versions, kernel functionality and desktop qualification decide.

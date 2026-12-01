@@ -127,3 +127,17 @@ Final DEB and standalone installer built and extracted; lifecycle helper
 matched source in both, standalone controller matched source, native controller
 syntax and DCO option checked. Arch source build kit generated; no native
 RPM/Arch binary or package installation performed locally. Workflow YAML parsed.
+
+v2.6.0 — dual-layer firewall and portability qualification candidate
+Full local regression suite: 272/272 passed. Following final nft listing/chain
+name adjustments, 13/13 focused host-guard tests rerun successfully. Controller
+fixtures exercise firewalld, UFW and standalone policy detection, fail-closed
+setup and forwarding prerequisites; host guard transaction and ownership tests
+use simulated nft output, not a live kernel ruleset. Python compilation, Bash
+syntax and workflow YAML parsing passed. DEB and standalone installer built
+and extracted; the new helper matched source in both, and DCO remained disabled.
+Arch source build kit generated; no native RPM or Arch package build or desktop
+installation performed locally. New real kernel host-guard lab and package
+resolution checks are pending hosted CI (nft not installed locally; package
+repository downloads unavailable). No claims of real UFW/Arch/Mint compatibility
+or independent security audit until those separate qualifications are performed.

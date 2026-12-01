@@ -2,7 +2,7 @@
 <h1 align="center">Open ParaLink</h1>
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
-<p align="center"><strong>Version 2.5.4 · Private beta · GPL-3.0-or-later</strong></p>
+<p align="center"><strong>Version 2.6.0 · Private beta candidate · GPL-3.0-or-later</strong></p>
 
 Open ParaLink lets you use several VPN connections at the same time and choose which applications use each connection, without routing your entire computer through a single VPN.
 
@@ -69,7 +69,7 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 ### Requirements and qualification
 
 - Linux with systemd, NetworkManager, Python 3.11+ and OpenVPN 2.6+.
-- An active, administrator-approved **firewalld** configuration. UFW and standalone host nftables configurations are not currently supported. Never disable or replace your firewall just to test Open ParaLink.
+- Kernel network namespaces, nftables and an administrator-approved forwarding policy. Active firewalld is integrated automatically; UFW and custom nftables/iptables policies can be used with explicit scoped forwarding allowances. Non-firewalld hosts must already have IPv4 forwarding enabled. Never disable or replace your firewall to install Open ParaLink. See [firewall setup](docs/FIREWALL.md).
 - A desktop with system tray support and administrator authorization for networking operations. KWallet or Secret Service is used for optional credential storage.
 
 | Distribution | Package | Qualification |
@@ -78,49 +78,49 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 | Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
 | Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
 
-The v2.5.4 regression and namespace validation passed on GitHub (252 local regression tests), and the maintainer successfully retested the updated tray/application lifecycle on Fedora. This does not certify other distributions or constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduces a new host guard and broader firewall compatibility; it requires fresh kernel, packaging and desktop qualification. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
 
 ### Fedora — native RPM (recommended)
 
 Open a terminal in the folder containing the package. Review dependencies before accepting the installation:
 
 ```bash
-sudo dnf install --assumeno ./openparalink-2.5.4-1.fc44.noarch.rpm
-sudo dnf install ./openparalink-2.5.4-1.fc44.noarch.rpm
+sudo dnf install --assumeno ./openparalink-2.6.0-1.fc44.noarch.rpm
+sudo dnf install ./openparalink-2.6.0-1.fc44.noarch.rpm
 ```
 
-For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.5.4-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
+For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.6.0-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
 
-**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.5.4-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
+**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.6.0-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
 
 ```bash
-chmod +x Open-ParaLink-v2.5.4-Installer.run
-./Open-ParaLink-v2.5.4-Installer.run
+chmod +x Open-ParaLink-v2.6.0-Installer.run
+./Open-ParaLink-v2.6.0-Installer.run
 ```
 
 ### Debian, Ubuntu and Linux Mint — DEB
 
-On a test system already configured for firewalld, preview the package transaction:
+On an approved test system, preview the package transaction:
 
 ```bash
-apt -s install ./openparalink_2.5.4-1_all.deb
+apt -s install ./openparalink_2.6.0-1_all.deb
 ```
 
 Only if the prerequisites are met and the proposed changes are acceptable:
 
 ```bash
-sudo apt install ./openparalink_2.5.4-1_all.deb
+sudo apt install ./openparalink_2.6.0-1_all.deb
 ```
 
-Linux Mint commonly uses UFW. If your system uses UFW, do not disable it or install a competing firewall; use a suitable VM for now. Firewalld is deliberately not installed automatically by the DEB package.
+Linux Mint commonly uses UFW. Preserve it: follow the [firewall setup guide](docs/FIREWALL.md) to review IPv4 forwarding and exact endpoint allowances for the chosen slot. No competing firewall is installed automatically. This path remains a qualification candidate, not turnkey Mint support.
 
 ### Arch Linux and EndeavourOS — native package
 
-On an approved firewalld-configured test system, inspect the package metadata and review the proposed installation before confirming:
+On an approved systemd/NetworkManager test system, inspect the package metadata and review the proposed installation before confirming:
 
 ```bash
-pacman -Qip ./openparalink-2.5.4-1-any.pkg.tar.zst
-sudo pacman -U ./openparalink-2.5.4-1-any.pkg.tar.zst
+pacman -Qip ./openparalink-2.6.0-1-any.pkg.tar.zst
+sudo pacman -U ./openparalink-2.6.0-1-any.pkg.tar.zst
 ```
 
 See the [distribution guide](DISTRIBUTIONS.txt) for building from the PKGBUILD and the required manual cleanup before Arch package removal. Do not bypass package signature policies to install untrusted files.
@@ -173,9 +173,9 @@ Use **Diagnostics** to select a connection and view its VPN log, application log
 
 ## Security and privacy
 
-Open ParaLink uses Linux network namespaces, independent nftables output guards and a dedicated shared firewalld policy to provide per-application IPv4 routing. The mandatory Kill Switch is designed to prevent direct fallback if a managed tunnel drops. IPv6 is disabled inside the managed namespaces rather than tunneled. DCO is deliberately disabled in all managed connections following an observed kernel `ovpn` lockup; this avoids the affected offload path, not all possible kernel faults.
+Open ParaLink uses Linux network namespaces and two nftables boundaries per connection: an output guard inside the namespace and an independent endpoint-scoped host veth filter/NAT table. When firewalld is active, its dedicated shared policy remains in effect; other existing forwarding policies are not overridden. Both guard configurations are verified before application launch and health probes. The mandatory Kill Switch is designed to prevent direct fallback if a managed tunnel drops. IPv6 is disabled inside the managed namespaces rather than tunneled. DCO is deliberately disabled in all managed connections following an observed kernel `ovpn` lockup; this avoids the affected offload path, not all possible kernel faults.
 
-The project has **not undergone an independent security audit**. Network namespaces are not a complete desktop security boundary: traffic delegated to host desktop services, portals, IPC, external browser instances or malicious privileged software can escape the scope of the isolation mechanism. Application process observations and health indicators are advisory. Do not rely on this beta for safety-critical anonymity. Use it on networks where VPN use is authorized.
+The project has **not undergone an independent security audit**. Network namespaces are not a complete desktop security boundary: traffic delegated to host desktop services, portals, IPC, external browser instances or malicious privileged software can escape the scope of the isolation mechanism. Application process observations and health indicators are advisory. The host guard cannot independently distinguish encrypted traffic from other packets addressed to the same permitted VPN endpoint if the primary guard fails. See the [threat model](docs/THREAT-MODEL.md). Do not rely on this beta for safety-critical anonymity. Use it on networks where VPN use is authorized.
 
 There is no application telemetry or automatic upload of diagnostics. Connectivity probes intentionally contact public services (including ipify and Cloudflare) to check reachability and public IP addresses. Performance monitoring is opt-in. Credentials can be stored in KWallet or Secret Service; imported profiles and private diagnostic data remain local. The default diagnostic export uses a fixed-vocabulary summary without raw logs or identifiers. Review every report before sharing, and never publish credentials, keys or unredacted profiles.
 
@@ -189,6 +189,9 @@ The repository includes detailed references for users, testers and developers. S
 |---|---|
 | [Quick start](docs/QUICKSTART.md) | First installation, profile import, connection and application launch, tray controls and basic troubleshooting. |
 | [User guide](USER-GUIDE.txt) | Explanation of the interface, settings, monitoring, recovery and everyday operations. |
+| [Firewall setup](docs/FIREWALL.md) | Dual-layer guard, firewalld, UFW and custom forwarding policy setup, limitations and cleanup. |
+| [Threat model](docs/THREAT-MODEL.md) | Explicit security boundaries, invariants, exclusions and evidence required. |
+| [Windows feasibility](docs/WINDOWS-PORT.md) | Information-only study of a future native Windows backend, not a roadmap commitment. |
 | [Distribution requirements](DISTRIBUTIONS.txt) | Distro-specific prerequisites, packaging, migration, firewall requirements and safe removal. |
 | [Technical README](README.txt) | Detailed architecture, operations, installation and historical technical notes. |
 | [Beta testing checklist](docs/BETA-TESTING.md) | Test procedure for beta participants, including shutdown and DCO qualification. |

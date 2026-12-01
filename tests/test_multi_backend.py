@@ -64,13 +64,17 @@ if cmd=='ip':
    s['nextpid']+=1;pid=s['nextpid'];create_process(n,pid,sub[-1]);s['launches'].append([n,sub[-1],pid]);done()
  done()
 if cmd=='firewall-cmd':
+ if '--state' in a:done(1 if s.get('no_firewalld') else 0)
  if any('query-' in x for x in a):done(1)
  done()
 if cmd=='nmcli':
  if 'show' in a:print('wifi')
  done()
+if cmd=='ufw':
+ if a==['status']:print('Status: active' if s.get('ufw_active') else 'Status: inactive');done()
+ done(1)
 if cmd=='sysctl':
- if '-n' in a:print('1')
+ if '-n' in a:print('0' if s.get('forward_disabled') else '1')
  done()
 if cmd=='id':print('989' if '-u' in a else 'testuser');done()
 if cmd=='vpn-apps-locations':
@@ -85,6 +89,15 @@ if cmd=='vpn-apps-monitor':
   print('Tunnel initialized; application DNS and HTTPS verified')
  elif a[0]=='--check':print('205.147.30.'+str(slot))
  done()
+if cmd=='vpn_apps_host_guard.py':
+ slot=int(a[1]); guards=s.setdefault('host_guards',{}); key=str(slot)
+ if a[0]=='install':
+  if s.get('fail_host_guard')==slot:done(1)
+  guards[key]=a[2:];done()
+ if a[0]=='verify':
+  data=json.loads(pathlib.Path(a[2]).read_text());done(0 if guards.get(key)==[data['address'],data['protocol'],str(data['port'])] else 1)
+ if a[0]=='remove':guards.pop(key,None);done()
+ done(1)
 if cmd=='vpn_apps_instances.py':
  import shutil
  if a[0]=='close-launch':
@@ -109,8 +122,8 @@ class MultiBackendTests(unittest.TestCase):
   t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=pathlib.Path(t.name);self.r=self.root/'run';self.p=self.root/'proc';self.b=self.root/'bin';self.lib=self.root/'lib';self.state=self.root/'state.json';self.state.write_text(json.dumps(dict(calls=[],ns={},host={},nextpid=1500,launches=[])))
   for d in (self.r/'netns',self.p,self.b,self.lib,self.root/'etc/netns',self.root/'etc/vpn-apps',self.root/'var/log',self.root/'var/lib/vpn-apps'):d.mkdir(parents=True)
   for name in ('Milano','Marseille','UDP'):(self.root/'etc/vpn-apps'/f'Proton-{name}.ovpn').touch()
-  for name in ('ip','firewall-cmd','nmcli','sysctl','id','setsid','systemctl','openvpn','vpn-apps-locations','vpn-apps-monitor','vpn-apps-performance','vpn-apps-firewall','vpn_apps_instances.py'):
-   p=(self.lib if name.startswith('vpn-apps-') or name=='vpn_apps_instances.py' else self.b)/name;p.write_text(MOCK);p.chmod(0o755)
+  for name in ('ip','firewall-cmd','ufw','nmcli','sysctl','id','setsid','systemctl','openvpn','vpn-apps-locations','vpn-apps-monitor','vpn-apps-performance','vpn-apps-firewall','vpn_apps_instances.py','vpn_apps_host_guard.py'):
+   p=(self.lib if name.startswith('vpn-apps-') or name in ('vpn_apps_instances.py','vpn_apps_host_guard.py') else self.b)/name;p.write_text(MOCK);p.chmod(0o755)
   (self.lib/'vpn_apps_guard.py').write_bytes((ROOT/'vpn_apps_guard.py').read_bytes())
   (self.lib/'vpn_apps_shutdown.py').write_bytes((ROOT/'vpn_apps_shutdown.py').read_bytes())
   src=(ROOT/'vpn-appsctl').read_text().replace('export PATH=/usr/sbin:/usr/bin',f'export PATH={self.b}:/usr/sbin:/usr/bin')

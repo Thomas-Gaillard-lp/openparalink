@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from vpn_apps_guard import verify_session_guard
+from vpn_apps_host_guard import verify as verify_host_guard
 from vpn_apps_instances import parse_slot
 
 RUN = pathlib.Path('/run')
@@ -116,7 +117,8 @@ def probe(account):
 
 
 def guard_verified():
-    return verify_session_guard(NS, RUN / (NS + '-session.json'))
+    return (verify_session_guard(NS, RUN / (NS + '-session.json'))
+            and verify_host_guard(SLOT, RUN / (NS + '-session.json'), RUN))
 
 
 def guarded_probe(account):

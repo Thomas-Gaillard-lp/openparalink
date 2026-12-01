@@ -1,3 +1,12 @@
+## 2.6.0 — firewall portability and dual-layer guard (candidate)
+
+- Add independently verified, per-slot host veth ingress/forward/input guard and endpoint-scoped NAT.
+- Preserve firewalld integration; allow UFW and custom host firewall policies with administrator-approved forwarding. No automatic competing firewall installation.
+- Lower peer during reconnect and failure paths; verify both guards before launch and health probes, retain verified ownership on cleanup.
+- Add firewall plan, threat model, Windows feasibility study and real-kernel lab.
+- Preserve DCO workaround, UI, tracked app lifecycle, profiles and credentials.
+- Pending fresh real-kernel and desktop qualification.
+
 # Changelog
 
 ## 2.5.4 — Application lifecycle tracking

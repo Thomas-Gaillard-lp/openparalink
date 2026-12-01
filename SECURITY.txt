@@ -44,3 +44,8 @@ this is not continuous protection against root modifying firewall rules. New
 namespaces start with the peer down until the guard is installed, and intentional
 stop lowers the peer before stopping OpenVPN. See SECURITY-REVIEW.txt for the
 review findings, trust boundaries, remaining risks and qualification matrix.
+
+2.6.0 candidate: both the original namespace guard and per-slot host guard must
+verify before app launch and health probes. The host guard does not identify a
+socket UID and is not proof of encryption. See docs/THREAT-MODEL.md and
+docs/FIREWALL.md for current scope, limitations and qualification.

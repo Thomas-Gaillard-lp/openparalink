@@ -142,3 +142,6 @@ normal redirect-gateway def1 table. Guard rules still allow only root/nm-openvpn
 transport traffic via the peer. No host routing table receives the new policy.
 Run tests/openvpn-tcp-lab.sh only in a disposable privileged VM with OpenVPN,
 OpenSSL, nftables, iproute2 and /dev/net/tun. The lab disables DCO on both peers.
+
+2.6.0: vpn_apps_host_guard.py owns per-slot nft filter/NAT transactions,
+verification and cleanup. See docs/FIREWALL.md and tests/host-guard-lab.sh.

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 pkgname=openparalink
-pkgver=2.5.4
+pkgver=2.6.0
 pkgrel=1
 pkgdesc='Open-source parallel VPN manager for Linux (development beta)'
 arch=('any')
 license=('GPL-3.0-or-later')
-depends=('python' 'python-pyqt6' 'openvpn>=2.6' 'networkmanager' 'nftables' 'iproute2' 'iputils' 'curl' 'ca-certificates' 'sudo' 'util-linux' 'shadow' 'bash' 'coreutils' 'grep' 'sed' 'libsecret')
-optdepends=('firewalld: required runtime firewall; configure only with administrator approval' 'gnome-keyring: Secret Service credential storage' 'kwallet: KDE credential storage')
+depends=('python>=3.11' 'python-pyqt6' 'openvpn>=2.6' 'networkmanager' 'nftables' 'iproute2' 'iputils' 'curl' 'ca-certificates' 'sudo' 'util-linux' 'shadow' 'bash' 'coreutils' 'grep' 'sed' 'procps-ng' 'libsecret')
+optdepends=('firewalld: optional host firewall integration' 'ufw: optional administrator-managed firewall' 'gnome-keyring: Secret Service credential storage' 'kwallet: KDE credential storage')
 conflicts=('vpn-applications')
 install=openparalink.install
 source=("openparalink-v${pkgver}.tar.gz")

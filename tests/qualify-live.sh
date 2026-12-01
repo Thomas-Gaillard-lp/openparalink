@@ -8,12 +8,13 @@ export PATH=/usr/sbin:/usr/bin
 echo '=== Environment ==='
 cat /etc/os-release
 uname -r
-for cmd in openvpn nft firewall-cmd; do
+for cmd in openvpn nft firewall-cmd ufw; do
+  command -v "$cmd" >/dev/null || continue
   echo "--- $cmd ---"
   "$cmd" --version 2>&1 | head -n 2 || true
 done
 ctl=/usr/local/sbin/vpn-appsctl
-[[ -x $ctl ]] || ctl=/usr/sbin/openparalinkctl
+[[ -x $ctl ]] || ctl=/usr/bin/openparalinkctl
 [[ -x $ctl ]] || { echo 'Controller not installed'; exit 1; }
 for slot in {1..8}; do
   ns=vpn-apps

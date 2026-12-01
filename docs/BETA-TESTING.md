@@ -42,3 +42,16 @@ is not an end-to-end Proton, Fedora/Discord, or full controller test. It never
 enables DCO. If a shutdown operation fails, later slots are intentionally left
 intact rather than risking more kernel operations. Do not deliberately reproduce
 the old DCO fault or retry while the host is unresponsive.
+
+## Dual-layer firewall / portability (2.6.0 candidate)
+
+On a disposable VM, qualify the actual host guard with `sudo bash tests/host-guard-lab.sh`.
+Test Fedora/firewalld, Mint or Ubuntu/UFW, Debian/custom nftables and Arch with
+systemd and NetworkManager. Use the exact firewall-plan output and keep default
+forwarding policy restrictive. Verify both TCP and UDP, two simultaneous VPNs,
+app closure, DNS, IPv6, route changes, unexpected VPN failure, firewall reload,
+reconnect, manager crash, upgrade and removal. Observe actual outgoing packets
+independently when testing leaks; do not remove production guards to test them.
+Confirm no unrelated firewall rules are changed, no direct fallback occurs, and
+missing/changed host guards cause health and launch verification to fail.
+Record OS, kernel, OpenVPN/nft versions and which firewall is active.

@@ -9,14 +9,14 @@ python3 packaging/stage-native.py "$stage"
 install -d -m 755 "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<'CONTROL'
 Package: openparalink
-Version: 2.5.4-1
+Version: 2.6.0-1
 Architecture: all
 Maintainer: Open ParaLink contributors
 Section: net
 Priority: optional
-Depends: python3 (>= 3.11), python3-pyqt6, openvpn (>= 2.6), network-manager, nftables, iproute2, iputils-ping, curl, ca-certificates, sudo, util-linux, passwd, bash, coreutils, grep, sed, libsecret-tools
+Depends: python3 (>= 3.11), python3-pyqt6, openvpn (>= 2.6), network-manager, nftables, iproute2, iputils-ping, curl, ca-certificates, sudo, util-linux, passwd, bash, coreutils, grep, sed, procps, libsecret-tools
 Recommends: gnome-keyring
-Suggests: firewalld
+Suggests: firewalld, ufw
 Conflicts: vpn-applications
 Description: Open-source parallel VPN manager for Linux
  Run multiple independent OpenVPN tunnels and launch applications inside
@@ -50,4 +50,4 @@ License: GPL-3.0-or-later
 COPY
 # Root ownership in the archive, even when building as a normal user.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795996800}
-dpkg-deb --root-owner-group --build "$stage" "$out/openparalink_2.5.4-1_all.deb"
+dpkg-deb --root-owner-group --build "$stage" "$out/openparalink_2.6.0-1_all.deb"

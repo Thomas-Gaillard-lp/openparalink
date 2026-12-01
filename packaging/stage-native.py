@@ -58,6 +58,8 @@ Terminal=false
 Categories=Network;
 ''')
     put('/usr/share/icons/hicolor/scalable/apps/openparalink.svg', (ROOT/'openparalink.svg').read_bytes())
+    for name in ('FIREWALL.md','THREAT-MODEL.md','WINDOWS-PORT.md'):
+        put(f'/usr/share/doc/openparalink/{name}', (ROOT/'docs'/name).read_bytes())
     for name in DOCS:
         put(f'/usr/share/doc/openparalink/{name}', (ROOT/name).read_bytes())
     put('/usr/share/licenses/openparalink/LICENSE', (ROOT/'LICENSE').read_bytes())

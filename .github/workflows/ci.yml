@@ -29,5 +29,7 @@ jobs:
         run: QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/qt_smoke.py
       - name: Real packet-filter lab (no external VPN or credentials)
         run: sudo bash tests/netns-lab.sh
+      - name: Independent host guard and existing firewall policy lab
+        run: sudo bash tests/host-guard-lab.sh
       - name: Real OpenVPN TCP lifecycle and endpoint route fallback (local TLS only)
         run: sudo bash tests/openvpn-tcp-lab.sh

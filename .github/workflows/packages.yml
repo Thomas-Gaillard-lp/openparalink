@@ -18,16 +18,18 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/assets"
           bash packaging/build-deb.sh "$RUNNER_TEMP/assets"
-          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.5.4-Installer.run"
+          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.6.0-Installer.run"
           dpkg-deb --info "$RUNNER_TEMP/assets/"*.deb
           dpkg-deb -x "$RUNNER_TEMP/assets/"*.deb "$RUNNER_TEMP/deb-extracted"
           test -x "$RUNNER_TEMP/deb-extracted/usr/bin/openparalink"
           test -r "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_report.py"
-          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.5.4-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
+          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.6.0-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
           cmp manager.py "$RUNNER_TEMP/installer-extracted/manager.py"
           cmp vpn-appsctl "$RUNNER_TEMP/installer-extracted/vpn-appsctl"
           cmp vpn_apps_instances.py "$RUNNER_TEMP/installer-extracted/vpn_apps_instances.py"
           cmp vpn_apps_instances.py "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_instances.py"
+          cmp vpn_apps_host_guard.py "$RUNNER_TEMP/installer-extracted/vpn_apps_host_guard.py"
+          cmp vpn_apps_host_guard.py "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_host_guard.py"
           grep -F -- '--disable-dco' "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn-appsctl"
           bash -n "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn-appsctl"
           (cd "$RUNNER_TEMP/assets" && sha256sum *.deb *.run > SHA256SUMS-deb-installer.txt)
@@ -36,9 +38,9 @@ jobs:
           for image in debian:12 debian:13 ubuntu:24.04; do
             docker run --rm -v "$RUNNER_TEMP/assets:/assets:ro" "$image" sh -ec '
               apt-get update -qq
-              apt-get -s install /assets/openparalink_2.5.4-1_all.deb > /tmp/plan
+              apt-get -s install /assets/openparalink_2.6.0-1_all.deb > /tmp/plan
               cat /tmp/plan
-              if grep -q "^Inst firewalld " /tmp/plan; then
+              if grep -Eq "^Inst (firewalld|ufw) " /tmp/plan; then
                 echo "Unexpected automatic firewall installation" >&2; exit 1
               fi
             '
@@ -86,12 +88,15 @@ jobs:
           bash packaging/build-arch.sh /tmp/arch-kit
           useradd -m builder
           chown -R builder:builder /tmp/arch-kit
-          # Only Python is needed for staging. Runtime dependencies are checked
-          # during installation on a real Arch desktop, not in this build image.
+          # Build separately from the runtime dependency resolution check.
           runuser -u builder -- bash -c 'cd /tmp/arch-kit && makepkg --nodeps --noconfirm'
           mkdir -p arch-dist
           cp /tmp/arch-kit/*.pkg.tar.zst arch-dist/
           pacman -Qip arch-dist/*.pkg.tar.zst
+          pacman -U --print --print-format '%n %v' arch-dist/*.pkg.tar.zst | tee /tmp/arch-plan
+          if grep -Eq "^(firewalld|ufw) " /tmp/arch-plan; then
+            echo "Unexpected automatic firewall installation" >&2; exit 1
+          fi
           (cd arch-dist && sha256sum *.pkg.tar.zst > SHA256SUMS-arch.txt)
       - uses: actions/upload-artifact@v4
         with:
