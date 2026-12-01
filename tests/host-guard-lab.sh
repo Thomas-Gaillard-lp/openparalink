@@ -31,11 +31,15 @@ ip netns exec "$gw" sysctl -qw net.ipv4.ip_forward=1
 cat > "$tmp/server.py" <<'PY'
 import selectors,socket,sys,pathlib
 sel=selectors.DefaultSelector()
-for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
- for port in (443,8443,1194):
-  s=socket.socket(socket.AF_INET,kind);s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',port))
-  if kind==socket.SOCK_STREAM:s.listen(16)
-  sel.register(s,selectors.EVENT_READ,kind)
+# Bind each address explicitly. A wildcard UDP socket can reply from the
+# interface's primary address rather than the address the client contacted.
+# Connected UDP sockets and conntrack correctly reject such a reply.
+for address in ('198.18.0.2','198.18.0.3','198.18.0.4'):
+ for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
+  for port in (443,8443,1194):
+   s=socket.socket(socket.AF_INET,kind);s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind((address,port))
+   if kind==socket.SOCK_STREAM:s.listen(16)
+   sel.register(s,selectors.EVENT_READ,kind)
 pathlib.Path(sys.argv[1]).touch()
 while True:
  for key,_ in sel.select():
@@ -54,14 +58,19 @@ try:
   s.settimeout(1.0);s.connect((host,port))
   if proto=='udp':s.send(b'test')
   actual=s.recv(128).decode()
-except OSError:actual='blocked'
+except OSError as exc:
+ actual='blocked'
+ print(f'{proto} {host}:{port}: {type(exc).__name__}: {exc}',file=sys.stderr)
 assert actual==expected,(host,port,proto,expected,actual)
 PY
 ip netns exec "$sink" python3 "$tmp/server.py" "$tmp/ready" & server=$!
 for _ in {1..50}; do [[ -f $tmp/ready ]] && break; sleep .1; done
 [[ -f $tmp/ready ]]
 install_host(){ ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import install,parameters;install(parameters(int(sys.argv[1]),sys.argv[2],sys.argv[3],int(sys.argv[4])),Path(sys.argv[5]))' "$@" "$tmp"; }
-check(){ ip netns exec "$1" python3 "$tmp/client.py" "${@:2}"; }
+check(){
+ echo "CHECK $1: $2:$3/$4 expected=$5"
+ ip netns exec "$1" python3 "$tmp/client.py" "${@:2}"
+}
 install_ns(){
  ip netns exec "$1" nft -f - <<RULES
 table inet vpn_guard {
@@ -74,6 +83,13 @@ table inet vpn_guard {
 }
 RULES
 }
+# Prove the fixture responds from every address and port before the guards
+# are installed. Host-origin probes do not require forwarding or NAT.
+for address in 198.18.0.2 198.18.0.3 198.18.0.4; do
+ for port in 443 8443 1194; do
+  for proto in tcp udp; do check "$gw" "$address" "$port" "$proto" 198.18.0.1; done
+ done
+done
 install_host 1 198.18.0.2 tcp 443
 install_host 2 198.18.0.3 udp 1194
 install_ns "$a" 198.18.0.2 tcp 443
