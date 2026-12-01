@@ -2,7 +2,7 @@
 <h1 align="center">Open ParaLink</h1>
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
-<p align="center"><strong>Version 2.6.0 · Private beta candidate · GPL-3.0-or-later</strong></p>
+<p align="center"><strong>Version 2.6.1 · Private beta candidate · GPL-3.0-or-later</strong></p>
 
 Open ParaLink lets you use several VPN connections at the same time and choose which applications use each connection, without routing your entire computer through a single VPN.
 
@@ -78,24 +78,24 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 | Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
 | Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
 
-The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduces a new host guard and broader firewall compatibility; it requires fresh kernel, packaging and desktop qualification. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrects explicit infrastructure cleanup and requires fresh kernel, packaging and desktop qualification. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
 
 ### Fedora — native RPM (recommended)
 
 Open a terminal in the folder containing the package. Review dependencies before accepting the installation:
 
 ```bash
-sudo dnf install --assumeno ./openparalink-2.6.0-1.fc44.noarch.rpm
-sudo dnf install ./openparalink-2.6.0-1.fc44.noarch.rpm
+sudo dnf install --assumeno ./openparalink-2.6.1-1.fc44.noarch.rpm
+sudo dnf install ./openparalink-2.6.1-1.fc44.noarch.rpm
 ```
 
-For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.6.0-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
+For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.6.1-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
 
-**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.6.0-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
+**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.6.1-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
 
 ```bash
-chmod +x Open-ParaLink-v2.6.0-Installer.run
-./Open-ParaLink-v2.6.0-Installer.run
+chmod +x Open-ParaLink-v2.6.1-Installer.run
+./Open-ParaLink-v2.6.1-Installer.run
 ```
 
 ### Debian, Ubuntu and Linux Mint — DEB
@@ -103,13 +103,13 @@ chmod +x Open-ParaLink-v2.6.0-Installer.run
 On an approved test system, preview the package transaction:
 
 ```bash
-apt -s install ./openparalink_2.6.0-1_all.deb
+apt -s install ./openparalink_2.6.1-1_all.deb
 ```
 
 Only if the prerequisites are met and the proposed changes are acceptable:
 
 ```bash
-sudo apt install ./openparalink_2.6.0-1_all.deb
+sudo apt install ./openparalink_2.6.1-1_all.deb
 ```
 
 Linux Mint commonly uses UFW. Preserve it: follow the [firewall setup guide](docs/FIREWALL.md) to review IPv4 forwarding and exact endpoint allowances for the chosen slot. No competing firewall is installed automatically. This path remains a qualification candidate, not turnkey Mint support.
@@ -119,8 +119,8 @@ Linux Mint commonly uses UFW. Preserve it: follow the [firewall setup guide](doc
 On an approved systemd/NetworkManager test system, inspect the package metadata and review the proposed installation before confirming:
 
 ```bash
-pacman -Qip ./openparalink-2.6.0-1-any.pkg.tar.zst
-sudo pacman -U ./openparalink-2.6.0-1-any.pkg.tar.zst
+pacman -Qip ./openparalink-2.6.1-1-any.pkg.tar.zst
+sudo pacman -U ./openparalink-2.6.1-1-any.pkg.tar.zst
 ```
 
 See the [distribution guide](DISTRIBUTIONS.txt) for building from the PKGBUILD and the required manual cleanup before Arch package removal. Do not bypass package signature policies to install untrusted files.

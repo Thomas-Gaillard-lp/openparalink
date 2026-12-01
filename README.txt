@@ -190,6 +190,6 @@ main/adopted children in the original namespace receive SIGTERM. Sandbox
 children are allowed to exit naturally. Unconfirmed closure is reported as
 such. No change to VPN transport or firewall configuration.
 
-2.6.0 candidate: host-side per-slot nftables filtering and NAT supplement the
+2.6.1 candidate: host-side per-slot nftables filtering and NAT supplement the
 namespace guard. Firewalld is optional; UFW/custom policies need admin-approved
 forwarding, never a competing firewall installation. See docs/FIREWALL.md.

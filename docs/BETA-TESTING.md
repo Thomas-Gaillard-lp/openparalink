@@ -55,3 +55,10 @@ independently when testing leaks; do not remove production guards to test them.
 Confirm no unrelated firewall rules are changed, no direct fallback occurs, and
 missing/changed host guards cause health and launch verification to fail.
 Record OS, kernel, OpenVPN/nft versions and which firewall is active.
+
+## Explicit cleanup regression (2.6.1 candidate)
+
+- On a disposable test system, connect two slots, then quit normally. Both peers must be down and have no resident processes; host guard tables may intentionally remain.
+- With the manager closed, run `sudo openparalinkctl cleanup-all`. Check `sudo ip netns list`, `sudo nft list tables`, and the existing firewall status. Only OPL-owned infrastructure should disappear. Repeat cleanup to verify an idempotent retry, then reconnect.
+- A remaining or unverified interface must cause a failure with its guard retained. Never manually remove the guard to bypass this check.
+- The kernel lab explicitly retains a reference to a network namespace while detaching its veth; an independent slot must remain connected.

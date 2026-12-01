@@ -55,4 +55,4 @@ for f in LICENSE README.txt USER-GUIDE.txt SECURITY.txt HISTORY.txt LIVE-VALIDAT
  install -Dm644 "$f" "$HOME/.local/share/doc/openparalink/$f"
 done
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$HOME/.local/share/applications" || true; fi
-echo 'Open ParaLink v2.6.0 installed successfully.'
+echo 'Open ParaLink v2.6.1 installed successfully.'

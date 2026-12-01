@@ -141,3 +141,16 @@ installation performed locally. New real kernel host-guard lab and package
 resolution checks are pending hosted CI (nft not installed locally; package
 repository downloads unavailable). No claims of real UFW/Arch/Mint compatibility
 or independent security audit until those separate qualifications are performed.
+
+v2.6.1 — deterministic explicit cleanup qualification candidate
+12 new cleanup tests passed (simulated network/controller and link inventories).
+The 284-test local run passed 283 cases; the archive test was imported before
+version metadata was updated and expected the old 2.6.0 prefix. A fresh run of
+that test on final 2.6.1 passed, including deterministic archive contents.
+DEB and standalone installer built/extracted with matching host guard helper;
+Arch source build kit generated. Native RPM/Arch builds remain pending CI.
+The real-kernel lab now holds a namespace FD open while detaching the veth and
+removing the guard, and verifies an independent slot remains functional. It
+could not run locally (namespace creation denied; nftables unavailable).
+Firewall rules, ordinary disconnect/quit and DCO behaviour are unchanged.
+Fresh CI and Fedora cleanup/reconnect qualification required before release.

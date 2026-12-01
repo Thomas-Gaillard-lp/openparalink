@@ -1,3 +1,11 @@
+## 2.6.1 — deterministic cleanup (candidate)
+
+- Drain health probes and lower the owned peer before explicit infrastructure cleanup.
+- Verify both veth ends (kind, assigned IPv4 /30, reciprocal link indices), then delete from the owned namespace before deleting its name.
+- Retain the host guard if either end remains or inspection fails. Retry safely after partial cleanup, including a namespace name already removed by 2.6.0.
+- Keep normal disconnect and quit behaviour, firewall rules, DCO workaround and application lifecycle unchanged.
+- Add cleanup regression tests and a real-kernel lab case holding a namespace file descriptor open. Fresh kernel and desktop qualification required.
+
 ## 2.6.0 — firewall portability and dual-layer guard (candidate)
 
 - Add independently verified, per-slot host veth ingress/forward/input guard and endpoint-scoped NAT.

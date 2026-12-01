@@ -153,6 +153,11 @@ if [[ $1 == stop-all || $1 == cleanup-all ]]; then
   ns=$(slot_name "$i"); pidfile=/run/$ns.pid
   if ! owned_namespace "$ns"; then
    # Never claim successful global shutdown if a recorded namespace is inaccessible.
+   # A previous cleanup may have deleted the namespace before removing its
+   # host guard. Retry only with ownership evidence and no remaining VPN PID.
+   if [[ $1 == cleanup-all && ! -e /run/netns/$ns && ! -e $pidfile && ( -f /var/lib/vpn-apps/$ns-owned || -f /run/opl-host-guard-$i.json ) ]]; then
+    continue
+   fi
    if [[ -e $pidfile || -e /run/$ns-close-pending || ( -e /run/netns/$ns && -e /run/$ns-owned ) ]]; then
     echo "Cannot verify ownership of $ns; refusing to alter it."; close_failed=1
    fi
@@ -163,7 +168,14 @@ if [[ $1 == stop-all || $1 == cleanup-all ]]; then
   if [[ $1 == stop-all ]]; then
    if ! manual_stop; then close_failed=1; break; fi
   else
-   if ! ip -n "$ns" link set vpn-peer down || ! stop; then close_failed=1; break; fi
+   # Prevent new probes while the namespace is being dismantled. A retry
+   # after veth deletion must not fail just because the peer is already gone.
+   if ! : > /run/"$ns"-close-pending; then close_failed=1; break; fi
+   if ! pair=$(/usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py pair-state "$i"); then close_failed=1; break; fi
+   if [[ $pair == present ]]; then
+    if ! ip -n "$ns" link set vpn-peer down; then close_failed=1; break; fi
+   elif [[ $pair != absent ]]; then close_failed=1; break; fi
+   if ! (flock -w 60 8) 8>/run/"$ns"-probe.lock || ! stop; then close_failed=1; break; fi
    rm -f /run/"$ns"-health.json
   fi
  done
@@ -179,7 +191,13 @@ if [[ $1 == stop-all || $1 == cleanup-all ]]; then
   done
   for i in {1..8}; do
    ns=$(slot_name "$i"); if ! owned_namespace "$ns" && [[ -e /run/netns/$ns || ! -f /var/lib/vpn-apps/$ns-owned && ! -f /run/opl-host-guard-$i.json ]]; then continue; fi; host=vpn-host; [[ $i == 1 ]] || host=vpn-host-$i
-   if [[ -e /run/netns/$ns ]]; then ip netns del "$ns"; fi
+   if [[ -e /run/netns/$ns ]]; then
+    # Keep both firewalls while explicitly severing the owned veth. Deleting
+    # the namespace name alone may defer device destruction in the kernel.
+    owned_namespace "$ns" || exit 1
+    /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py detach "$i" || exit 1
+    ip netns del "$ns" || exit 1
+   fi
    /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py remove "$i" || exit 1
    if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1 && firewall-cmd --zone=vpnapps --query-interface="$host" >/dev/null 2>&1; then firewall-cmd --zone=vpnapps --remove-interface="$host" >/dev/null; fi
    if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1 && firewall-cmd --permanent --zone=vpnapps --query-interface="$host" >/dev/null 2>&1; then firewall-cmd --permanent --zone=vpnapps --remove-interface="$host" >/dev/null; fi

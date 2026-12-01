@@ -137,3 +137,17 @@ check "$b" 198.18.0.3 1194 udp 198.18.0.1
 # Host-origin traffic is outside the owned veth boundary and must be unaffected.
 check "$gw" 198.18.0.4 443 tcp 198.18.0.1
 echo 'PASS: host guard, independent primary failure, NAT, endpoint changes, administrator forwarding denial and slot independence'
+# Exercise actual cleanup with a namespace file descriptor held open.
+install_ns "$a" 198.18.0.4 tcp 8443
+exec {held}<"/run/netns/$a"
+ip -n "$a" link set vpn-peer down
+ip netns exec "$gw" python3 -c 'import sys; from vpn_apps_host_guard import detach_pair,pair_state; assert pair_state(1,sys.argv[1])=="present"; detach_pair(1,sys.argv[1]); assert pair_state(1,sys.argv[1])=="absent"; detach_pair(1,sys.argv[1])' "$a"
+ip netns exec "$gw" nft list table inet opl_host_1 >/dev/null
+ip netns del "$a"
+created=("$b" "$gw" "$sink")
+# The still-open FD holds the underlying network namespace alive.
+ip netns exec "$gw" python3 -c 'import sys; from pathlib import Path; from vpn_apps_host_guard import remove; remove(1,Path(sys.argv[1]))' "$tmp"
+if ip netns exec "$gw" nft list table inet opl_host_1 >/dev/null 2>&1; then echo 'Host table unexpectedly remains'; exit 1; fi
+check "$b" 198.18.0.3 1194 udp 198.18.0.1
+exec {held}<&-
+echo 'PASS: explicit veth cleanup with retained namespace reference and independent slot'

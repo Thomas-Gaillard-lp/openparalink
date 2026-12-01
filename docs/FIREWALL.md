@@ -1,4 +1,4 @@
-# Host firewall integration — 2.6.0 qualification candidate
+# Host firewall integration — 2.6.1 qualification candidate
 
 Open ParaLink uses two independent nftables boundaries: the existing output
 chain inside each application namespace (including socket UID enforcement), and
@@ -71,7 +71,14 @@ firewall. No separate NAT rule is necessary for the new Open ParaLink tables.
 Both guards are checked before application launch and before/after health probes.
 Failed start/reconnect lowers the peer when possible. An ordinary disconnect
 retains guards and lowers the peer; cleanup removes only verified owned host
-tables after the veth has disappeared. Root-owned runtime ownership records
+tables after the veth has disappeared. In 2.6.1, explicit `cleanup-all` first
+lowers the peer, drains probes, verifies that the namespace is empty and checks
+both ends of the owned veth. It deletes the verified peer before removing the
+namespace name, which avoids depending on immediate namespace destruction.
+If cleanup is interrupted, retry `sudo openparalinkctl cleanup-all` with the
+manager closed; a remaining or unverified link causes cleanup to stop without
+removing its guard. Do not manually delete guard tables to force cleanup.
+Root-owned runtime ownership records
 prevent replacement/deletion of unrelated tables. If a table is modified by an
 administrator, stop all managed apps and review the table/record before repair.
 A full firewall reload that flushes foreign tables may remove the host layer;
@@ -86,5 +93,7 @@ kernel/root, or deliberate root-level manipulation. A green health state is
 not a packet-by-packet proof. Live traffic inspection is planned for 2.7.
 
 Qualification: 2.5.4 Fedora desktop is the previously validated baseline.
-2.6.0 is a development candidate until new real kernel tests, package builds
-and desktop tests pass. See `tests/host-guard-lab.sh` and `docs/BETA-TESTING.md`.
+The 2.6.0 real-kernel CI lab passed after its UDP fixture correction; Fedora
+runtime inspection confirmed both guards and the peer-down shutdown state,
+but explicit cleanup stopped on a temporarily retained veth. 2.6.1 is a
+candidate until the revised kernel lab, package builds and desktop tests pass. See `tests/host-guard-lab.sh` and `docs/BETA-TESTING.md`.

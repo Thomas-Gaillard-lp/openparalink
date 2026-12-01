@@ -1,4 +1,4 @@
-# Threat model — Open ParaLink 2.6.0 candidate
+# Threat model — Open ParaLink 2.6.1 candidate
 
 ## Scope and trust
 

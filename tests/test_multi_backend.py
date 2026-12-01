@@ -96,7 +96,18 @@ if cmd=='vpn_apps_host_guard.py':
   guards[key]=a[2:];done()
  if a[0]=='verify':
   data=json.loads(pathlib.Path(a[2]).read_text());done(0 if guards.get(key)==[data['address'],data['protocol'],str(data['port'])] else 1)
- if a[0]=='remove':guards.pop(key,None);done()
+ if a[0] in ('pair-state','detach'):
+  n='vpn-apps' if slot==1 else f'vpn-apps-{slot}'; h='vpn-host' if slot==1 else f'vpn-host-{slot}'
+  if s.get('foreign_pair')==slot:done(1)
+  host_present=h in s['host'];peer_present='peer' in s['ns'][n]
+  if host_present!=peer_present:done(1)
+  if a[0]=='pair-state':print('present' if host_present else 'absent');done()
+  if processes(n) or s.get('fail_detach')==slot:done(1)
+  s['host'].pop(h,None);s['ns'][n].pop('peer',None);done()
+ if a[0]=='remove':
+  h='vpn-host' if slot==1 else f'vpn-host-{slot}'
+  if h in s['host'] or s.get('fail_remove')==slot:done(1)
+  guards.pop(key,None);done()
  done(1)
 if cmd=='vpn_apps_instances.py':
  import shutil

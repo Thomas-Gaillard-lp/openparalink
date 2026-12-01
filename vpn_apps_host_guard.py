@@ -149,6 +149,56 @@ def verify(slot, session, run=RUN):
         return False
 
 
+def ip(*args):
+    return subprocess.run(['ip', *args], text=True, capture_output=True,
+                          check=True, timeout=5, env=ENV).stdout
+
+
+def pair_state(slot, namespace, require_down=False):
+    """Check both ends of a veth in an already ownership-verified namespace.
+
+    Use complete successful address dumps, not a failed lookup as evidence of
+    absence. Reciprocal peer indices, link kinds and the assigned /30 must
+    agree before deleting anything. Never delete a host interface by name.
+    """
+    _, host, peer_address = names(slot)
+    host_address = str(ipaddress.IPv4Address(peer_address) - 1)
+    def lookup(rows, name):
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError('Invalid link inventory')
+        found = [row for row in rows if row.get('ifname') == name]
+        if len(found) > 1:
+            raise ValueError('Ambiguous link inventory')
+        return found[0] if found else None
+    h = lookup(json.loads(ip('-d', '-j', 'addr', 'show')), host)
+    p = lookup(json.loads(ip('-n', namespace, '-d', '-j', 'addr', 'show')), 'vpn-peer')
+    if h is None and p is None:
+        return 'absent'  # Safe retry after a previously successful detach.
+    def expected(link, address):
+        return (link.get('linkinfo', {}).get('info_kind') == 'veth'
+                and type(link.get('ifindex')) is int and link['ifindex'] > 0
+                and any(a.get('family') == 'inet' and a.get('local') == address
+                        and a.get('prefixlen') == 30 for a in link.get('addr_info', [])))
+    if (h is None or p is None or not expected(h, host_address)
+            or not expected(p, peer_address) or h.get('link_index') != p['ifindex']
+            or p.get('link_index') != h['ifindex']):
+        raise ValueError('Cannot verify owned veth pair; retaining guards')
+    if require_down and (not isinstance(p.get('flags'), list) or 'UP' in p['flags']):
+        raise ValueError('Peer not administratively down; retaining guards')
+    return 'present'
+
+
+def detach_pair(slot, namespace):
+    if ip('netns', 'pids', namespace).strip():
+        raise ValueError('Namespace still contains processes; retaining guards')
+    if pair_state(slot, namespace, require_down=True) == 'present':
+        # The controller has lowered the peer and drained probes. Delete from
+        # the owned namespace while its name and both guards are still present.
+        ip('-n', namespace, 'link', 'del', 'dev', 'vpn-peer')
+    if pair_state(slot, namespace) != 'absent':
+        raise ValueError('Veth pair remains; retaining guards')
+
+
 def remove(slot, run=RUN):
     table, host, _ = names(slot)
     # Do not remove protection if a live link (even an orphan) remains.
@@ -180,6 +230,12 @@ def main():
         elif command == 'verify' and len(args) == 1:
             if not verify(slot, args[0]):
                 raise ValueError('Host-side Kill Switch verification failed')
+        elif command in ('pair-state', 'detach') and not args:
+            namespace = 'vpn-apps' + ('' if slot == 1 else '-' + str(slot))
+            if command == 'pair-state':
+                print(pair_state(slot, namespace))
+            else:
+                detach_pair(slot, namespace)
         elif command == 'remove' and not args:
             remove(slot)
         else:
