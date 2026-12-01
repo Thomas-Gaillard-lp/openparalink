@@ -18,7 +18,7 @@ from vpn_apps_instances import Instance, _public_json
 RUN = pathlib.Path('/run')
 ENV = {'PATH': '/usr/bin:/usr/sbin', 'LC_ALL': 'C'}
 MAX_AGE = 65
-KEYS = ('namespace_blocked', 'host_blocked_out', 'host_blocked_in', 'transport', 'unexpected_postrouting')
+KEYS = ('namespace_blocked', 'host_blocked_out', 'host_blocked_in', 'transport', 'unexpected_postrouting', 'local_control')
 
 
 def count(line):
@@ -46,7 +46,8 @@ def host_sample(text, p):
     from vpn_apps_host_guard import names, normalize, rules
     if normalize(text) == normalize(rules(**p, counted=False)):
         return True, None
-    if normalize(text) != normalize(rules(**p)):
+    legacy_observation = normalize(text) == normalize(rules(**p, local_observation=False))
+    if not legacy_observation and normalize(text) != normalize(rules(**p)):
         return False, None
     _, host, _ = names(p['slot'])
     chains = {}
@@ -66,10 +67,12 @@ def host_sample(text, p):
         outbound = [count(x) for name in ('opl_ingress','opl_local_input','opl_transit')
                     for x in chains[name] if x.startswith(f'iifname "{host}" ')]
         inbound = [count(x) for x in chains['opl_transit'] if x.startswith(f'oifname "{host}" ')]
-        permitted, unexpected = map(count, chains['opl_observe'])
+        observations = list(map(count, chains['opl_observe']))
+        permitted, unexpected = observations[0], observations[-1]
+        local = None if legacy_observation else tuple(map(sum, zip(*observations[1:-1])))
         return True, dict(host_blocked_out=tuple(map(sum, zip(*outbound))),
                           host_blocked_in=tuple(map(sum, zip(*inbound))),
-                          transport=permitted, unexpected_postrouting=unexpected)
+                          transport=permitted, unexpected_postrouting=unexpected, local_control=local)
     except (ValueError, KeyError):
         return True, None
 

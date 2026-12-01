@@ -1,3 +1,11 @@
+## v2.7.1 — maintenance candidate
+
+- Separate narrowly matched same-veth IGMPv3, MLDv2 and IPv6 router-solicitation observations from unexpected postrouting traffic. Keep terminal enforcement and legacy table verification unchanged; old observations remain explicitly unclassified.
+- Desktop disconnect and quit reclaim verified idle namespaces, their veths, per-slot guards, known DNS files and session metadata. First authorized Add reconciles idle legacy slots while excluding pending recovery targets. Resident applications, active/unknown slots and worker locks prevent opportunistic reclamation.
+- Preserve the existing teardown order, fail-closed recovery, ownership verification, bounded lock files, logs and system-wide forwarding policy. Partial cleanup remains retryable; foreign resources are not removed.
+- Improve initial Security and packet-table widths and full endpoint tooltips. Recheck the inspection session after acquiring its lock.
+- Update package versions and regression coverage. Fresh real-kernel and Fedora qualification required.
+
 ## 2.6.1 — deterministic cleanup (candidate)
 
 - Drain health probes and lower the owned peer before explicit infrastructure cleanup.

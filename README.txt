@@ -197,3 +197,11 @@ forwarding, never a competing firewall installation. See docs/FIREWALL.md.
 2.7.0 candidate: Security page provides local aggregate guard counters and
 optional short-lived packet metadata inspection (tcpdump optional). See
 docs/TRAFFIC-INSPECTION.md in source or the native package documentation.
+
+2.7.1 maintenance candidate: the desktop reclaims verified empty inactive slots
+after disconnect/quit and reconciles older idle resources on the first authorized
+Add, without an extra startup prompt. Recovery, live residents and uncertain
+ownership are preserved. Security monitoring separately counts the narrow
+same-veth local multicast control observations seen in Fedora testing. No
+firewall permissions are relaxed. See docs/FIREWALL.md and
+docs/TRAFFIC-INSPECTION.md. Fresh runtime qualification is pending.

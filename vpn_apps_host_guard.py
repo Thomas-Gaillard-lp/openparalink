@@ -34,7 +34,7 @@ def names(slot):
             '10.203.0.' + str(4 * (slot - 1) + 2))
 
 
-def rules(slot, address, protocol, port, counted=True):
+def rules(slot, address, protocol, port, counted=True, local_observation=True):
     p = parameters(slot, address, protocol, port)
     table, host, peer = names(slot)
     match = f'iifname "{host}" ip saddr {peer} ip daddr {p["address"]} {protocol} dport {port}'
@@ -43,10 +43,20 @@ def rules(slot, address, protocol, port, counted=True):
     c = 'counter ' if counted else ''
     # This observation point is after forwarding and before our SNAT. It
     # does not change any verdict, and is not proof of physical-wire egress.
+    # Host-generated multicast loopback can carry the same iif/oif metadata
+    # at postrouting. Exclude only the specific local control messages observed
+    # on the owning veth; wrong interface, address, type or scope still warns.
+    # These are observation-only returns, never new firewall permissions.
+    host_address = f'10.203.0.{4 * (slot - 1) + 1}'
+    same = f'iifname "{host}" oifname "{host}"'
+    local = f'''  {same} ip saddr {host_address} ip daddr 224.0.0.22 ip ttl 1 igmp type membership-report-v3 counter return
+  {same} ip6 saddr fe80::/10 ip6 daddr ff02::16 ip6 hoplimit 1 icmpv6 type mld2-listener-report counter return
+  {same} ip6 saddr fe80::/10 ip6 daddr ff02::2 ip6 hoplimit 255 icmpv6 type nd-router-solicit counter return
+''' if local_observation else ''
     observation = f''' chain opl_observe {{
   type filter hook postrouting priority 98; policy accept;
   {match} counter return
-  iifname "{host}" counter
+{local}  iifname "{host}" counter
  }}
 ''' if counted else ''
     return f'''table inet {table} {{
@@ -103,7 +113,8 @@ def exists(table):
 def matches(p):
     table, _, _ = names(p['slot'])
     live = normalize(nft('-y', 'list', 'table', 'inet', table))
-    return live in (normalize(rules(**p)), normalize(rules(**p, counted=False)))
+    return live in (normalize(rules(**p)), normalize(rules(**p, local_observation=False)),
+                    normalize(rules(**p, counted=False)))
 
 
 def marker(slot, run=RUN):
@@ -210,6 +221,22 @@ def detach_pair(slot, namespace):
         raise ValueError('Veth pair remains; retaining guards')
 
 
+def reclaimable(slot, run=RUN):
+    """Check table ownership before destructive idle-slot cleanup.
+
+    This is not authorization to remove a live interface. The controller also
+    checks the namespace inode, its residents, locks and the lowered veth.
+    An unowned existing table is never treated as an absent table.
+    """
+    table, _, _ = names(slot)
+    path = marker(slot, run)
+    present = exists(table)
+    if not path.exists() and not path.is_symlink():
+        return not present
+    previous = read_marker(slot, run)
+    return not present or matches(previous)
+
+
 def remove(slot, run=RUN):
     table, host, _ = names(slot)
     # Do not remove protection if a live link (even an orphan) remains.
@@ -241,12 +268,15 @@ def main():
         elif command == 'verify' and len(args) == 1:
             if not verify(slot, args[0]):
                 raise ValueError('Host-side Kill Switch verification failed')
-        elif command in ('pair-state', 'detach') and not args:
+        elif command in ('pair-state', 'idle-pair-state', 'detach') and not args:
             namespace = 'vpn-apps' + ('' if slot == 1 else '-' + str(slot))
-            if command == 'pair-state':
-                print(pair_state(slot, namespace))
+            if command in ('pair-state', 'idle-pair-state'):
+                print(pair_state(slot, namespace, require_down=command == 'idle-pair-state'))
             else:
                 detach_pair(slot, namespace)
+        elif command == 'reclaimable' and not args:
+            if not reclaimable(slot):
+                raise ValueError('Host guard ownership or rules cannot be verified; retaining slot')
         elif command == 'remove' and not args:
             remove(slot)
         else:

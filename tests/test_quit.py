@@ -30,7 +30,7 @@ class QuitTests(unittest.TestCase):
   self.request();self.m.network_busy=True;self.clock.monotonic.side_effect=[0,16]
   self.assertRaises(RuntimeError,self.action);self.m.sudo.assert_not_called()
  def test_no_exit_before_privileged_completion(self):
-  self.request();self.assertFalse(self.m.quit_requested);self.app.quit.assert_not_called();self.m.tray.hide.assert_not_called();self.action();self.m.sudo.assert_called_once_with(['/helper','stop-all'],slot=1);self.app.quit.assert_not_called();self.m.finished(self.kind,True,'');self.assertTrue(self.m.quit_requested);self.m.timer.stop.assert_called_once();self.m.tray.hide.assert_called_once();self.app.quit.assert_called_once()
+  self.request();self.assertFalse(self.m.quit_requested);self.app.quit.assert_not_called();self.m.tray.hide.assert_not_called();self.action();self.m.sudo.assert_called_once_with(['/helper','stop-all','--reclaim'],slot=1);self.app.quit.assert_not_called();self.m.finished(self.kind,True,'');self.assertTrue(self.m.quit_requested);self.m.timer.stop.assert_called_once();self.m.tray.hide.assert_called_once();self.app.quit.assert_called_once()
  def test_cancel_confirmation_preserves_state(self):
   self.msg.question.return_value=0;self.m.quit_manager();self.assertFalse(self.m.quit_pending);self.assertEqual(self.m.recoveries[1].due,30);self.m.work.assert_not_called();self.m.pages.setEnabled.assert_not_called();self.app.quit.assert_not_called()
  def test_failed_authorization_or_cleanup_retains_gui(self):
@@ -48,4 +48,4 @@ class QuitTests(unittest.TestCase):
  def test_window_close_without_tray_uses_secure_quit(self):
   self.tray_type.isSystemTrayAvailable.return_value=False;e=Mock();self.m.closeEvent(e);e.ignore.assert_called_once();self.assertEqual(self.kind,'Quit manager');self.app.quit.assert_not_called()
  def test_idle_quit_still_calls_authoritative_backend(self):
-  self.m.recoveries[1].reset();self.request();self.action();self.m.sudo.assert_called_once_with(['/helper','stop-all'],slot=1)
+  self.m.recoveries[1].reset();self.request();self.action();self.m.sudo.assert_called_once_with(['/helper','stop-all','--reclaim'],slot=1)

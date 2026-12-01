@@ -31,6 +31,7 @@ if cmd=='ip':
  if a[0]=='-n':
   n=a[1]
   if a[2:4]==['addr','add']:s['ns'][n]['peer']=a[4]
+  if a[2:5]==['link','set','vpn-peer']:s['ns'][n]['peer_up']=a[-1]=='up'
   if a[2:6]==['-4','-o','addr','show']:print('1: vpn-peer inet '+s['ns'][n]['peer']+' scope global')
   if a[2:6]==['-4','route','replace','unreachable']:
    s['ns'][n]['fallback']=a[6]
@@ -96,12 +97,14 @@ if cmd=='vpn_apps_host_guard.py':
   guards[key]=a[2:];done()
  if a[0]=='verify':
   data=json.loads(pathlib.Path(a[2]).read_text());done(0 if guards.get(key)==[data['address'],data['protocol'],str(data['port'])] else 1)
- if a[0] in ('pair-state','detach'):
+ if a[0]=='reclaimable':done(1 if s.get('foreign_guard')==slot else 0)
+ if a[0] in ('pair-state','idle-pair-state','detach'):
   n='vpn-apps' if slot==1 else f'vpn-apps-{slot}'; h='vpn-host' if slot==1 else f'vpn-host-{slot}'
   if s.get('foreign_pair')==slot:done(1)
   host_present=h in s['host'];peer_present='peer' in s['ns'][n]
   if host_present!=peer_present:done(1)
-  if a[0]=='pair-state':print('present' if host_present else 'absent');done()
+  if a[0] in ('idle-pair-state','detach') and host_present and s['ns'][n].get('peer_up'):done(1)
+  if a[0] in ('pair-state','idle-pair-state'):print('present' if host_present else 'absent');done()
   if processes(n) or s.get('fail_detach')==slot:done(1)
   s['host'].pop(h,None);s['ns'][n].pop('peer',None);done()
  if a[0]=='remove':

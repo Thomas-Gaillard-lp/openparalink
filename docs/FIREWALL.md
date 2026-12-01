@@ -78,6 +78,31 @@ namespace name, which avoids depending on immediate namespace destruction.
 If cleanup is interrupted, retry `sudo openparalinkctl cleanup-all` with the
 manager closed; a remaining or unverified link causes cleanup to stop without
 removing its guard. Do not manually delete guard tables to force cleanup.
+In 2.7.1 the desktop calls `stop --reclaim` / `stop-all --reclaim` after
+intentional disconnect or quit. Once applications and OpenVPN have exited,
+idle cleanup verifies ownership, no PID marker or resident process, a lowered
+owned peer, both worker locks and an exact owned host guard. It detaches the
+veth before removing the namespace name, then removes only the owned host
+guard, OPL's zone interface membership, generated resolver files and volatile
+session metadata. Ineligible slots remain isolated, not forcibly reassigned.
+An incomplete deletion retains a retry marker. The original CLI `stop` and
+`stop-all` remain available for scripts that rely on retained isolation.
+
+The first authorized Add (and later Adds) can reconcile old idle resources
+without an extra startup administrator prompt. The GUI excludes recovery
+slots; the controller independently rechecks eligibility under its mutation
+lock. A closed-manager administrator may also use `sudo openparalinkctl
+reclaim-idle` to reclaim eligible idle slots, or `cleanup-all` to retry an
+interrupted explicit teardown. Do not use manual cleanup during recovery.
+Probe/inspection lock files are retained (bounded to eight slots) because
+unlinking a lock path could split a live flock. Diagnostic logs are retained
+until a subsequent start or explicit cleanup. Root-owned generated resolver
+files left after a reboot can be reclaimed using persistent ownership records.
+No unknown DNS files are removed. A persistent shared firewalld endpoint rule
+or global `net.ipv4.ip_forward` setting is not automatically reverted: other
+software or the administrator may rely on it. The per-slot guards and scoped
+firewalld integration remain unchanged.
+
 Root-owned runtime ownership records
 prevent replacement/deletion of unrelated tables. If a table is modified by an
 administrator, stop all managed apps and review the table/record before repair.

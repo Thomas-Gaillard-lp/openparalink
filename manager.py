@@ -143,7 +143,7 @@ class Manager(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowIcon(vpn_icon())
-        self.setWindowTitle('Open ParaLink v2.7.0')
+        self.setWindowTitle('Open ParaLink v2.7.1')
         self.resize(1020,700)
         self.setMinimumSize(760,520)
         DIR.mkdir(mode=0o700,exist_ok=True)
@@ -253,7 +253,7 @@ class Manager(QWidget):
         self.sidebar_note.setObjectName('sidebarNote')
         self.sidebar_note.setWordWrap(True)
         nav.addWidget(self.sidebar_note)
-        version=QLabel('2.7.0')
+        version=QLabel('2.7.1')
         version.setObjectName('muted')
         nav.addWidget(version)
         self.layout.addWidget(sidebar)
@@ -472,7 +472,7 @@ class Manager(QWidget):
         self.button(h,'Diagnostics',self.diagnostics)
         self.button(h,'Application log',self.application_log)
         h.addStretch()
-        about=card(diag,'About Open ParaLink','Version 2.7.0 · Linux · OpenVPN TCP / UDP')
+        about=card(diag,'About Open ParaLink','Version 2.7.1 · Linux · OpenVPN TCP / UDP')
         about_text=QLabel('Independent application VPN routing. Not affiliated with Proton.\nOpen. Parallel. Private. · GPL-3.0-or-later\nSee the packaged user guide and security notes for limitations.')
         about_text.setWordWrap(True)
         about.addWidget(about_text)
@@ -674,7 +674,7 @@ class Manager(QWidget):
         slot=self.diagnostic_slot
         def action():
             import platform
-            return 'Open ParaLink v2.7.0\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
+            return 'Open ParaLink v2.7.1\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
         self.work('Diagnostics',action)
     def auto_changed(self,on):
         if not on:
@@ -816,7 +816,8 @@ class Manager(QWidget):
         self.manual_stops.update(SLOTS)
         for r in self.recoveries.values():
             r.reset()
-        self.work('Disconnect all',lambda:self.sudo([HELPER,'stop-all']))
+        self.security.stop()
+        self.work('Disconnect all',lambda:self.sudo([HELPER,'stop-all','--reclaim']))
     def attempt_recovery(self,slot):
         if self.busy or self.quit_pending or not self.auto.isChecked():
             return
@@ -899,7 +900,7 @@ class Manager(QWidget):
         if args and args[0]==HELPER:
             args=[args[0],'--slot',str(self.slot if slot is None else slot),*args[1:]]
         env=dict(os.environ,SUDO_ASKPASS=ASK)
-        timeout = 600 if args and args[0] == HELPER and args[-1] == 'stop-all' else 180
+        timeout = 600 if args and args[0] == HELPER and 'stop-all' in args else 180
         kwargs=dict(input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True,timeout=timeout)
         if log:
             # No controlling TTY; all app output goes to a real file, including stderr.
@@ -981,6 +982,13 @@ class Manager(QWidget):
         if port is None and not new:
             port=self.port_override(slot,server)
         cmd=[HELPER,'start-new' if new else 'start',server]+([str(port)] if port else [])
+        if new:
+            # Reconcile on the first authorized Add (and later Adds), not at
+            # startup via an extra sudo prompt. Protect pending recovery slots;
+            # the controller independently rechecks ownership, locks and PIDs.
+            candidates=available_slots(self.sessions(),{i for i in SLOTS if slot_reserved(i)},
+                                       {i for i,r in self.recoveries.items() if r.due is not None})
+            if candidates:cmd.append('--reconcile-idle='+','.join(map(str,candidates)))
         return self.sudo(cmd,('%s\n%s\n'%creds).encode(),slot=slot)
     def disconnect(self):
         if self.busy or not (slot_reserved(self.slot) or self.pid() or self.recoveries[self.slot].due is not None):
@@ -990,7 +998,8 @@ class Manager(QWidget):
             return
         self.recoveries[slot].reset()
         self.manual_stops.add(slot)
-        self.work('Disconnect',lambda:self.sudo([HELPER,'stop'],slot=slot))
+        if self.security.running and self.security.slot.currentData()==slot:self.security.stop()
+        self.work('Disconnect',lambda:self.sudo([HELPER,'stop','--reclaim'],slot=slot))
     def reconnect_selected(self):
         if self.busy:
             return
@@ -1102,7 +1111,8 @@ class Manager(QWidget):
                 for i in affected:
                     self.slot_ips.pop(i,None)
                 self.ip_label.setText('Public IPs: check required')
-                self.notify('VPN disconnected','Applications in the disconnected connection were closed.')
+                cleanup_notes=[line for line in msg.splitlines() if line.startswith('Idle cleanup ')]
+                self.notify('VPN disconnected','Applications in the disconnected connection were closed.' + ('\n'+'\n'.join(cleanup_notes) if cleanup_notes else ''))
             else:
                 for i in affected:
                     if self.pid(i):
@@ -1280,7 +1290,7 @@ class Manager(QWidget):
                     raise RuntimeError('Monitoring has not stopped. Finish or cancel any authorization and retry Quit manager.')
                 time.sleep(.1)
             self.shutdown_progress.emit('Shutdown: authorization and isolated connection cleanup…')
-            return self.sudo([HELPER,'stop-all'],slot=1)
+            return self.sudo([HELPER,'stop-all','--reclaim'],slot=1)
         self.work('Quit manager',shutdown)
     def refresh_tray_menu(self):
         # Recompute immediately on opening, even if the manager is hidden.
@@ -1549,7 +1559,7 @@ class Manager(QWidget):
         if not pathlib.Path(path).suffix:
             path+='.json'
         try:
-            pathlib.Path(path).write_text(json.dumps({'version':'2.7.0','runs':runs},indent=2,allow_nan=False))
+            pathlib.Path(path).write_text(json.dumps({'version':'2.7.1','runs':runs},indent=2,allow_nan=False))
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))
     def offer_reconnect(self,slot):

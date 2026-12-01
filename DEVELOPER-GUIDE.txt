@@ -44,7 +44,7 @@ GUI -> sudo/askpass -> controller --slot N start-new LOCATION [PORT]
   8. Unexpected loss preserves the namespace, guard and apps. Bounded recovery
      retries use the same location and effective port. Manual stop lowers the
      peer, terminates the daemon by pidfd, then closes resident user processes.
-  9. Explicit Quit uses stop-all and waits for success. X only hides to tray.
+  9. Explicit Quit uses stop-all --reclaim and waits for success. X only hides to tray.
 
 State and file ownership
 ------------------------

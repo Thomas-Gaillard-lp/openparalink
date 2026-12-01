@@ -214,6 +214,10 @@ def inspect(slot, duration):
         if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_nlink!=1 or st.st_mode&0o077:raise ValueError('Unsafe inspection lock')
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError('Inspection already running for this connection')
+        # Cleanup may have acquired this lock between the first token check
+        # and our acquisition. Recheck before spawning any capture process.
+        if session_token(slot)!=token or not verified_links(slot):
+            raise ValueError('VPN session or interfaces changed before capture')
         # stdin EOF allows cooperative cancellation without privileged signals
         # from the UI; stdout HUP / deadline also bound helper lifetime.
         try:sel.register(sys.stdin,selectors.EVENT_READ,('cancel',None))

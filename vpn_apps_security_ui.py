@@ -30,7 +30,8 @@ def summary(slot, session, report, reserved=False):
         return ('Unverified — waiting for fresh sample', ['—']*5, 'No current observation')
     c=report['counters']; unexpected=c['unexpected_postrouting']
     if not (report['namespace_ok'] and report['host_ok']):state='WARNING — guard verification failed'
-    elif unexpected is not None and unexpected[0]>0:state='WARNING — unexpected postrouting traffic observed'
+    elif unexpected is not None and unexpected[0]>0:
+        state='WARNING — unexpected postrouting traffic observed' if c.get('local_control') is not None else 'WARNING — unclassified legacy postrouting traffic; reconnect'
     elif any(v is None for v in c.values()):state='Rules verified · counters incomplete (reconnect if upgraded)'
     else:state='Rules verified · no unexpected postrouting packets observed'
     return state,[amount(c[k]) for k in ('namespace_blocked','host_blocked_out','host_blocked_in','transport','unexpected_postrouting')],f'{max(0,int(time.monotonic()-report["checked"]))} s ago'
@@ -51,8 +52,11 @@ class SecurityPage(QWidget):
         self.overview=QTableWidget(len(SLOTS),4);self.overview.setHorizontalHeaderLabels(['Connection','Rule verification / observation','Outbound blocked*','Last sample'])
         self.overview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.overview.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.overview.verticalHeader().hide();self.overview.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.overview.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
+        self.overview.verticalHeader().hide()
+        header=self.overview.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for col,width in enumerate((125,315,155,100)):self.overview.setColumnWidth(col,width)
+        header.setStretchLastSection(True)
         self.overview.setMinimumHeight(270);layout.addWidget(self.overview)
         self.slot=selector();[self.slot.addItem(f'Connection #{i}',i) for i in SLOTS]
         layout.addWidget(self.slot);self.slot.currentIndexChanged.connect(self.render_detail)
@@ -75,6 +79,7 @@ class SecurityPage(QWidget):
         self.table=QTableWidget(0,7);self.table.setHorizontalHeaderLabels(['Time (local)','Point','Protocol','Source','Destination','Bytes','Observation'])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        for col,width in enumerate((108,82,80,175,175,72,210)):self.table.setColumnWidth(col,width)
         self.table.horizontalHeader().setStretchLastSection(True);self.table.setMinimumHeight(300);layout.addWidget(self.table)
         self.timer=QTimer(self);self.timer.timeout.connect(self.drain);self.timer.setInterval(500)
         self.finished.connect(self.ended)
@@ -116,7 +121,7 @@ class SecurityPage(QWidget):
         i=self.slot.currentData();d,r,reserved=self.reports.get(i,(None,None,False))
         status,counts,age=summary(i,d,r,reserved)
         guards='Namespace guard: '+('verified' if r and r['namespace_ok'] else 'unverified')+' · Host guard: '+('verified' if r and r['host_ok'] else 'unverified')
-        self.detail.setText(f'{status} · {age}\n{guards}\nNamespace blocked: {counts[0]}\nHost blocked outbound: {counts[1]}\nHost blocked inbound: {counts[2]}\nExpected transport at postrouting: {counts[3]}\nUnexpected postrouting: {counts[4]}')
+        self.detail.setText(f'{status} · {age}\n{guards}\nNamespace blocked: {counts[0]}\nHost blocked outbound: {counts[1]}\nHost blocked inbound: {counts[2]}\nExpected transport at postrouting: {counts[3]}\nUnexpected postrouting: {counts[4]}\nLocal control (same veth): {amount(r["counters"].get("local_control")) if r else "Unavailable"}')
 
     def start(self):
         if self.running:return
@@ -211,6 +216,7 @@ class SecurityPage(QWidget):
                     item=self.table.item(index,col)
                     if item is None:self.table.setItem(index,col,QTableWidgetItem(str(v)))
                     else:item.setText(str(v))
+                    if col in (3,4,6):self.table.item(index,col).setToolTip(str(v))
         finally:self.table.setUpdatesEnabled(True)
         self.counts.setText(f'{len(rows):,} displayed · {len(self.rows):,} retained · {self.evicted:,} older records evicted (memory limit).')
 

@@ -1,4 +1,4 @@
-# Traffic isolation and inspection — v2.7.0 candidate
+# Traffic isolation and inspection — v2.7.1 candidate
 
 ## Automatic background monitoring
 
@@ -20,6 +20,13 @@ The Security page shows both guard checks and counters per VPN slot:
   system firewall denials, and blocked packets are not evidence of a leak.
 * **Expected transport:** packets reaching the host postrouting observation
   point with the configured source, endpoint, protocol and destination port.
+* **Local control (same veth):** host-side IPv4 IGMPv3 membership reports to
+  224.0.0.22 (TTL 1), IPv6 link-local MLDv2 reports to ff02::16 (hop limit 1),
+  and IPv6 link-local router solicitations to ff02::2 (hop limit 255), only
+  when both input and output metadata name the same managed host veth.
+  These narrow observations are counted separately; they do not grant any
+  firewall permission. In particular, arbitrary multicast and IPv6 traffic
+  are not exempted.
 * **Unexpected postrouting:** other IP packets arriving at that observation
   point from the managed veth. It is after forwarding and before host SNAT;
   it cannot prove that the packet reached a physical interface, and it does
@@ -30,7 +37,10 @@ Counters measure packets at netfilter hooks, not necessarily wire packets
 reconnection. The monitor validates the exact complete expected host table and
 namespace output chain, including the new observation chain. Unmodified legacy
 v2.6 guards are accepted for protection and safe cleanup but show unavailable
-counters until a fresh connection. Before downgrading, quit and use the newer controller's `cleanup-all` to remove its owned counter-equipped guards. Tampered rules or missing samples are not
+counters until a fresh connection. Exact v2.7.0 counted tables are also accepted,
+with the local-control counter unavailable; reconnect to obtain the corrected
+classification. Nonzero legacy postrouting observations are reported as
+unclassified, not silently rewritten as zero. Before downgrading, quit and use the newer controller's `cleanup-all` to remove its owned counter-equipped guards. Tampered rules or missing samples are not
 reported as zero unexpected traffic. The observation chain has no blocking or
 permitting override; its base-chain return uses the accept policy, and later
 firewall chains still apply. The namespace explicit terminal counter/drop has

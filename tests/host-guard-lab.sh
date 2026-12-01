@@ -99,6 +99,9 @@ done
 # Migrate a real retained v2.6.1 host table and marker without cleanup first.
 ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import rules,parameters,nft,write_marker,matches;p=parameters(1,"198.18.0.2","tcp",443);nft("-f","-",data=rules(**p,counted=False));write_marker(p,Path(sys.argv[1]));assert matches(p)' "$tmp"
 install_host 1 198.18.0.2 tcp 443
+# Also migrate the exact counted v2.7.0 observer without discarding ownership.
+ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import rules,parameters,nft,write_marker,matches;p=parameters(1,"198.18.0.2","tcp",443);nft("-f","-",data="delete table inet opl_host_1\n"+rules(**p,local_observation=False));write_marker(p,Path(sys.argv[1]));assert matches(p)' "$tmp"
+install_host 1 198.18.0.2 tcp 443
 install_host 2 198.18.0.3 udp 1194
 install_ns "$a" 198.18.0.2 tcp 443
 install_ns "$b" 198.18.0.3 udp 1194
@@ -117,9 +120,9 @@ ip netns exec "$gw" python3 - <<'PY_COUNTERS'
 from vpn_apps_host_guard import parameters,nft
 from vpn_apps_security import host_sample
 ok,a=host_sample(nft('-y','list','table','inet','opl_host_1'),parameters(1,'198.18.0.2','tcp',443))
-assert ok and a and a['host_blocked_out'][0]>0 and a['transport'][0]>0 and a['unexpected_postrouting']==(0,0),a
+assert ok and a and a['host_blocked_out'][0]>0 and a['transport'][0]>0 and a['unexpected_postrouting']==(0,0) and a['local_control']==(0,0),a
 ok,b=host_sample(nft('-y','list','table','inet','opl_host_2'),parameters(2,'198.18.0.3','udp',1194))
-assert ok and b and b['host_blocked_out']==(0,0) and b['transport'][0]>0 and b['unexpected_postrouting']==(0,0),b
+assert ok and b and b['host_blocked_out']==(0,0) and b['transport'][0]>0 and b['unexpected_postrouting']==(0,0) and b['local_control']==(0,0),b
 print('PASS: independent real kernel counter observations and legacy host guard migration')
 PY_COUNTERS
 # An administrator's later forwarding denial is not bypassed by OPL's accept.
