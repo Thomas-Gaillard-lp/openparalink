@@ -14,6 +14,8 @@ install -Dm644 vpn_apps_brand.py "$HOME/.local/bin/vpn_apps_brand.py"
 install -Dm644 openparalink.svg "$HOME/.local/share/icons/hicolor/scalable/apps/openparalink.svg"
 install -Dm644 vpn_apps_performance.py "$HOME/.local/bin/vpn_apps_performance.py"
 install -Dm644 vpn_apps_performance_ui.py "$HOME/.local/bin/vpn_apps_performance_ui.py"
+install -Dm644 vpn_apps_security.py "$HOME/.local/bin/vpn_apps_security.py"
+install -Dm644 vpn_apps_security_ui.py "$HOME/.local/bin/vpn_apps_security_ui.py"
 install -Dm644 vpn_apps_catalog.py "$HOME/.local/bin/vpn_apps_catalog.py"
 install -Dm644 vpn_apps_app_list.py "$HOME/.local/bin/vpn_apps_app_list.py"
 install -Dm644 vpn_apps_instances.py "$HOME/.local/bin/vpn_apps_instances.py"
@@ -55,4 +57,4 @@ for f in LICENSE README.txt USER-GUIDE.txt SECURITY.txt HISTORY.txt LIVE-VALIDAT
  install -Dm644 "$f" "$HOME/.local/share/doc/openparalink/$f"
 done
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$HOME/.local/share/applications" || true; fi
-echo 'Open ParaLink v2.6.1 installed successfully.'
+echo 'Open ParaLink v2.7.0 installed successfully.'

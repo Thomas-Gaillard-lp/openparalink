@@ -1,4 +1,4 @@
-# Threat model — Open ParaLink 2.6.1 candidate
+# Threat model — Open ParaLink 2.7.0 candidate
 
 ## Scope and trust
 
@@ -57,3 +57,10 @@ network changes; measure overhead before claiming equivalence to established VPN
 clients. Test Fedora, Debian/Ubuntu/Mint and Arch. Unit tests and successful
 package builds do not substitute for kernel/desktop tests or an independent
 security assessment. No safety-critical recommendation for this private beta.
+
+## Security observation (2.7.0)
+
+Counters are not proof of no leaks. They observe managed hooks, not host IPC
+or physical wire egress. Missing/changed rules or stale samples are unknown.
+Opt-in capture exposes sensitive numeric headers in bounded memory; no payload
+recording, destination logging or automatic export. See [inspection](TRAFFIC-INSPECTION.md).

@@ -31,6 +31,7 @@ table inet vpn_guard {
   oifname "lo" accept
   oifname "tun0" accept
   oifname "vpn-peer" ip daddr 198.18.$i.1 tcp dport 443 meta skuid { 0, $uid } accept
+  counter drop
  }
 }
 RULES
@@ -41,6 +42,7 @@ RULES
  ip -n "$n" route add 198.19.$i.1/32 dev tun0
  ip netns exec "$n" ping -c1 -W1 "198.19.$i.1"
  if ip netns exec "$n" ping -c1 -W1 "198.18.$i.1"; then echo 'FAIL: direct packet escaped'; exit 1; fi
+ ip netns exec "$n" nft -n list chain inet vpn_guard output | python3 -c 'import sys;from vpn_apps_security import namespace_sample; ok,c=namespace_sample(sys.stdin.read(),(sys.argv[1],"tcp",443),int(sys.argv[2])); assert ok and c[0]>0 and c[1]>0,c' "198.18.$i.1" "$uid"
  [[ $(ip netns exec "$n" sysctl -n net.ipv6.conf.all.disable_ipv6) == 1 ]]
 done
 # Lose the first tunnel and deliberately add a reachable fallback route.

@@ -154,3 +154,8 @@ removing the guard, and verifies an independent slot remains functional. It
 could not run locally (namespace creation denied; nftables unavailable).
 Firewall rules, ordinary disconnect/quit and DCO behaviour are unchanged.
 Fresh CI and Fedora cleanup/reconnect qualification required before release.
+
+2.7.0 observation candidate: qualify counter increments, legacy rule migration,
+missing/changed guard status, session turnover, bounded capture and stop,
+source failure, loss reporting and privacy. Test both TCP and UDP and shutdown
+while inspection is running. No high-risk or independent-audit claim.

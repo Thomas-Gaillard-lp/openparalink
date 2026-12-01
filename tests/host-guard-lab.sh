@@ -13,7 +13,12 @@ cleanup(){
  rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-for n in "$a" "$b" "$gw" "$sink"; do ip netns add "$n"; created+=("$n"); ip -n "$n" link set lo up; done
+for n in "$a" "$b" "$gw" "$sink"; do
+ ip netns add "$n"; created+=("$n"); ip -n "$n" link set lo up
+ # Avoid unrelated IPv6 DAD/router-solicitation packets perturbing the
+ # deterministic IPv4 observation-counter fixture.
+ ip netns exec "$n" sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
+done
 for i in 1 2; do
  n=$a; h=vpn-host; base=0; [[ $i == 1 ]] || { n=$b; h=vpn-host-2; base=4; }
  ip -n "$n" link add vpn-peer type veth peer name "$h" netns "$gw"
@@ -79,6 +84,7 @@ table inet vpn_guard {
   oifname "lo" accept
   oifname "tun0" accept
   oifname "vpn-peer" ip daddr $2 $3 dport $4 meta skuid { 0, 65534 } accept
+  counter drop
  }
 }
 RULES
@@ -90,6 +96,8 @@ for address in 198.18.0.2 198.18.0.3 198.18.0.4; do
   for proto in tcp udp; do check "$gw" "$address" "$port" "$proto" 198.18.0.1; done
  done
 done
+# Migrate a real retained v2.6.1 host table and marker without cleanup first.
+ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import rules,parameters,nft,write_marker,matches;p=parameters(1,"198.18.0.2","tcp",443);nft("-f","-",data=rules(**p,counted=False));write_marker(p,Path(sys.argv[1]));assert matches(p)' "$tmp"
 install_host 1 198.18.0.2 tcp 443
 install_host 2 198.18.0.3 udp 1194
 install_ns "$a" 198.18.0.2 tcp 443
@@ -104,6 +112,16 @@ check "$a" 198.18.0.4 443 tcp blocked
 check "$a" 198.18.0.2 8443 tcp blocked
 check "$a" 198.18.0.2 443 udp blocked
 check "$a" 198.18.0.3 1194 udp blocked
+# Real kernel counter output and no cross-slot counter pollution.
+ip netns exec "$gw" python3 - <<'PY_COUNTERS'
+from vpn_apps_host_guard import parameters,nft
+from vpn_apps_security import host_sample
+ok,a=host_sample(nft('-y','list','table','inet','opl_host_1'),parameters(1,'198.18.0.2','tcp',443))
+assert ok and a and a['host_blocked_out'][0]>0 and a['transport'][0]>0 and a['unexpected_postrouting']==(0,0),a
+ok,b=host_sample(nft('-y','list','table','inet','opl_host_2'),parameters(2,'198.18.0.3','udp',1194))
+assert ok and b and b['host_blocked_out']==(0,0) and b['transport'][0]>0 and b['unexpected_postrouting']==(0,0),b
+print('PASS: independent real kernel counter observations and legacy host guard migration')
+PY_COUNTERS
 # An administrator's later forwarding denial is not bypassed by OPL's accept.
 ip netns exec "$gw" nft -f - <<'RULES'
 table inet lab_admin {

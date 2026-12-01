@@ -25,7 +25,33 @@ with tempfile.TemporaryDirectory() as home:
         for index in range(window.pages.count()):
             window.pages.setCurrentIndex(index)
             app.processEvents()
-        assert window.pages.count() == 6
+        assert window.pages.count() == 7
+        assert window.nav_group.button(6).text() == 'Security'
+        # Missing samples must never be shown as zero, and actual observation
+        # warnings are separate from routine blocked packets.
+        import time
+        import vpn_apps_security_ui as security_ui
+        from vpn_apps_security import KEYS
+        session={1:dict(pid=123,identity='123',started=1,server='Lab')}
+        with patch.object(security_ui,'read_sample',return_value=None):
+            window.security.refresh(session,{1})
+            assert 'Unverified' in window.security.overview.item(0,1).text()
+        sample=dict(namespace_ok=True,host_ok=True,checked=time.monotonic(),counters={k:[0,0] for k in KEYS})
+        sample['counters']['namespace_blocked']=[12,720]
+        with patch.object(security_ui,'read_sample',side_effect=lambda i,d:sample if d else None):
+            assert not window.security.refresh(session,{1})
+            assert window.security.overview.item(0,2).text()=='12'
+            sample['counters']['unexpected_postrouting']=[1,60]
+            assert window.security.refresh(session,{1})
+            assert 'WARNING' in window.security.detail.text()
+            assert 'unexpected postrouting' in window.security.history_view.toPlainText()
+        window.security.rows.append(dict(timestamp=100,length=60,src='10.203.0.2',dst='198.18.0.2',sport=40000,dport=443,point='veth',protocol='TCP',status='Endpoint match (out)'))
+        window.security.render_packets()
+        assert window.security.table.rowCount()==1
+        window.security.filter.setCurrentIndex(1)
+        assert window.security.table.rowCount()==0
+        window.security.clear()
+        assert not window.security.rows
         # Actual Qt menu actions are independent of the Overview selection.
         window.tray_rows=[(3,'#3 · Milano','healthy'),(4,'#4 · Marseille','healthy')]
         window.launch_rows=(('a'*32,3,'Close Discord · #3'),('b'*32,4,'Close Deluge · #4'))

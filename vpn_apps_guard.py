@@ -30,6 +30,10 @@ def guard_matches(text, address, protocol, port, uid):
         return False
 
     lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    # The v2.7 explicit terminal counter/drop has the same verdict as the
+    # legacy base-chain DROP policy. Accept only the complete known layouts.
+    if len(lines) == 9 and re.fullmatch(r'counter(?: packets \d+ bytes \d+)? drop', lines[6]):
+        del lines[6]
     if len(lines) != 8:
         return False
     if lines[:2] != ["table inet vpn_guard {", "chain output {"] or lines[-2:] != ["}", "}"]:

@@ -6,6 +6,13 @@
 - Keep normal disconnect and quit behaviour, firewall rules, DCO workaround and application lifecycle unchanged.
 - Add cleanup regression tests and a real-kernel lab case holding a namespace file descriptor open. Fresh kernel and desktop qualification required.
 
+## v2.7.0 — security observation candidate
+
+- Per-slot namespace and host drop counters; pre-SNAT host postrouting observation, with no change to allowed traffic.
+- Read-only snapshots from the existing monitor, stale/missing status is unverified. Legacy guard cleanup and upgrades supported.
+- Security page and bounded, explicit opt-in tunnel/veth metadata inspection using optional tcpdump. No payload display, persistence, or inferred application attribution.
+- Fedora, Debian and Arch package metadata updated; new tests and capture lab. Qualification pending.
+
 ## 2.6.0 — firewall portability and dual-layer guard (candidate)
 
 - Add independently verified, per-slot host veth ingress/forward/input guard and endpoint-scoped NAT.

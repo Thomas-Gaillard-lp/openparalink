@@ -58,13 +58,17 @@ configure_dns() {
  chmod 644 "$dir/resolv.conf" "$dir/nsswitch.conf"
 }
 case "${1:-}" in
- start|start-new|firewall-plan|stop|stop-all|cleanup-all|log|import|health|rename|remove|diagnostics|launch|launch-for|close-launch|set-port|set-tuning|performance) ;;
+ start|start-new|firewall-plan|stop|stop-all|cleanup-all|log|import|health|rename|remove|diagnostics|launch|launch-for|close-launch|set-port|set-tuning|performance|inspect) ;;
  *) echo 'Usage: vpn-appsctl [--slot N] start LOCATION | start-new LOCATION [PORT] | firewall-plan LOCATION [PORT] | stop | stop-all | log | import | rename OLD NEW | remove LOCATION | health | diagnostics | launch PATH ENV... | launch-for LOCATION PATH ENV... | close-launch ID'; exit 2;;
 esac
 if [[ $1 == log ]]; then if [[ -f "$logfile" ]]; then tail -n 80 "$logfile"; else echo 'No VPN session yet.'; fi; exit; fi
 if [[ $1 == performance ]]; then
  [[ $# == 1 ]] || exit 2
  exec /usr/local/libexec/vpn-apps-performance
+fi
+if [[ $1 == inspect ]]; then
+ [[ $# == 2 && ${2:-} =~ ^(30|60|300)$ ]] || exit 2
+ exec /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_inspect.py "$slot" "$2"
 fi
 # Serialize mutations across all eight namespaces; the monitor never holds this lock.
 exec 9>/run/vpn-apps-manager.lock
@@ -138,7 +142,7 @@ manual_stop() {
  shutdown_event vpn-stop-begin
  stop || { shutdown_event failed; return 1; }
  shutdown_event vpn-stop-done
- rm -f /run/"$ns"-health.json
+ rm -f /run/"$ns"-health.json /run/"$ns"-security.json
  shutdown_event apps-close-begin
  close_apps || { shutdown_event failed; return 1; }
  shutdown_event apps-close-done
@@ -176,7 +180,7 @@ if [[ $1 == stop-all || $1 == cleanup-all ]]; then
     if ! ip -n "$ns" link set vpn-peer down; then close_failed=1; break; fi
    elif [[ $pair != absent ]]; then close_failed=1; break; fi
    if ! (flock -w 60 8) 8>/run/"$ns"-probe.lock || ! stop; then close_failed=1; break; fi
-   rm -f /run/"$ns"-health.json
+   rm -f /run/"$ns"-health.json /run/"$ns"-security.json
   fi
  done
  if [[ ${close_failed:-0} == 1 ]]; then echo 'Shutdown incomplete. Further namespace cleanup halted. Inspect diagnostics; if the system is unresponsive, reboot safely before retrying.'; exit 1; fi
@@ -427,12 +431,12 @@ finish_start() {
   if [[ -e /run/netns/$ns ]] && owned_namespace "$ns"; then
    ip -n "$ns" link set vpn-peer down || { : > /run/"$ns"-close-pending; echo 'Could not lower peer after failed start; inspect diagnostics.' >&2; }
   fi
-  rm -f "$healthfile"
+  rm -f "$healthfile" /run/"$ns"-security.json
  fi
  if (( result != 0 && started_new )); then
   # Exactly one teardown attempt; do not retry into a stuck kernel operation.
   if ! stop; then : > /run/"$ns"-close-pending; echo 'Failed to stop incomplete VPN; slot reserved.' >&2; fi
-  rm -f "$healthfile"
+  rm -f "$healthfile" /run/"$ns"-security.json
  fi
 }
 trap finish_start EXIT
@@ -465,7 +469,7 @@ fi
 transition=1
 if [[ -e /run/netns/$ns ]]; then ip -n "$ns" link set vpn-peer down; fi
 stop
-rm -f "$healthfile"
+rm -f "$healthfile" /run/"$ns"-security.json
 # Firewalld integration remains scoped to the existing dedicated zone/policy.
 if (( firewalld_active )); then
  # Fresh installation: create the dedicated policy only on first connection.
@@ -518,6 +522,7 @@ table inet vpn_guard {
   oifname "lo" accept
   oifname "tun0" accept
   oifname "vpn-peer" ip daddr $remote $protocol dport $port meta skuid { 0, $uid } accept
+  counter drop
  }
 }
 RULES

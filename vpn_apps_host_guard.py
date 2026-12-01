@@ -34,30 +34,39 @@ def names(slot):
             '10.203.0.' + str(4 * (slot - 1) + 2))
 
 
-def rules(slot, address, protocol, port):
+def rules(slot, address, protocol, port, counted=True):
     p = parameters(slot, address, protocol, port)
     table, host, peer = names(slot)
     match = f'iifname "{host}" ip saddr {peer} ip daddr {p["address"]} {protocol} dport {port}'
     # Pre-DNAT and post-DNAT checks: redirects to other destinations, including
     # local host services, must not bypass the endpoint restriction.
+    c = 'counter ' if counted else ''
+    # This observation point is after forwarding and before our SNAT. It
+    # does not change any verdict, and is not proof of physical-wire egress.
+    observation = f''' chain opl_observe {{
+  type filter hook postrouting priority 98; policy accept;
+  {match} counter return
+  iifname "{host}" counter
+ }}
+''' if counted else ''
     return f'''table inet {table} {{
  chain opl_ingress {{
   type filter hook prerouting priority -150; policy accept;
   {match} accept
-  iifname "{host}" drop
+  iifname "{host}" {c}drop
  }}
  chain opl_local_input {{
   type filter hook input priority -150; policy accept;
-  iifname "{host}" drop
+  iifname "{host}" {c}drop
  }}
  chain opl_transit {{
   type filter hook forward priority -150; policy accept;
   {match} accept
-  iifname "{host}" drop
+  iifname "{host}" {c}drop
   oifname "{host}" ip daddr {peer} ct state established,related accept
-  oifname "{host}" drop
+  oifname "{host}" {c}drop
  }}
- chain opl_snat {{
+{observation} chain opl_snat {{
   type nat hook postrouting priority 99; policy accept;
   {match} masquerade
  }}
@@ -75,6 +84,7 @@ def normalize(text):
         line = re.sub(r'\s*,\s*', ',', ' '.join(line.split()))
         line = re.sub(r'ct state (?:\{ ?)?(?:established,related|related,established)(?: ?\})? accept$',
                       'ct state established,related accept', line)
+        line = re.sub(r'\bcounter packets [0-9]+ bytes [0-9]+(?= |$)', 'counter', line)
         lines.append(line)
     return '\n'.join(lines)
 
@@ -92,7 +102,8 @@ def exists(table):
 
 def matches(p):
     table, _, _ = names(p['slot'])
-    return normalize(nft('-y', 'list', 'table', 'inet', table)) == normalize(rules(**p))
+    live = normalize(nft('-y', 'list', 'table', 'inet', table))
+    return live in (normalize(rules(**p)), normalize(rules(**p, counted=False)))
 
 
 def marker(slot, run=RUN):

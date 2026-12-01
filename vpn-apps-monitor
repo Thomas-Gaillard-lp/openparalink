@@ -21,7 +21,8 @@ import time
 
 from vpn_apps_guard import verify_session_guard
 from vpn_apps_host_guard import verify as verify_host_guard
-from vpn_apps_instances import parse_slot
+from vpn_apps_instances import parse_slot, _public_json
+from vpn_apps_security import sample as security_sample, publish as publish_security
 
 RUN = pathlib.Path('/run')
 SLOT = 1
@@ -170,6 +171,24 @@ def sample(pid, server, ident, account):
         return data
 
 
+def observe_security(pid, ident):
+    # Use the same worker and session identity as the existing health monitor.
+    # Never extend a stale session or generate traffic to measure counters.
+    try:
+        session = _public_json(RUN / (NS + '-session.json'))
+        if session['pid'] != pid or session['identity'] != ident[0]:
+            return
+        if not current(pid, ident) or (RUN / (NS + '-close-pending')).exists():
+            return
+        with probe_barrier() as allowed:
+            if not allowed or not current(pid, ident):
+                return
+            data = security_sample(SLOT, session, RUN)
+            if current(pid, ident) and not (RUN / (NS + '-close-pending')).exists():
+                publish_security(SLOT, session, data, RUN)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
 def main():
     if os.geteuid() != 0:
         sys.exit('Root required')
@@ -198,15 +217,18 @@ def main():
         data = sample(pid, server, ident, account)
         if data is None:
             sys.exit('Tunnel changed during application connectivity check')
+        observe_security(pid, ident)
         print(message(data))
         return
     while current(pid, ident) and not (RUN / (NS + '-close-pending')).exists():
         # Initial status is published synchronously by the connection helper.
         # Check identity each second so stale workers exit promptly after stop.
-        for _ in range(30):
+        for tick in range(30):
             time.sleep(1)
             if not current(pid, ident) or (RUN / (NS + '-close-pending')).exists():
                 return
+            if (tick + 1) % 10 == 0:
+                observe_security(pid, ident)
         if sample(pid, server, ident, account) is None:
             return
 

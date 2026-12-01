@@ -93,6 +93,49 @@ for cycle in 1 2 3; do
  verify_transport_route "$client" "$endpoint" "$gateway" 0
  ip netns exec "$client" ping -c 2 -W 2 10.77.0.1
  if ip netns exec "$client" ping -c 1 -W 1 "$gateway"; then echo 'FAIL: direct ICMP escaped guard'; exit 1; fi
+ if [[ $cycle == 1 ]]; then
+  # Exercise the actual tcpdump command shape, raw TUN and Ethernet PCAP
+  # parsing against the real encrypted local TLS tunnel. Substitute only
+  # the disposable fixture namespace/interface names; never capture the host.
+  python3 - "$client" "$server" <<'PY_INSPECTION'
+import os,re,selectors,signal,subprocess,sys,time
+from vpn_apps_inspect import capture_command,Pcap
+client,server=sys.argv[1:]
+tunnel=capture_command(1,'tunnel',30);tunnel[3]=client
+veth=['ip','netns','exec',server,*capture_command(1,'veth',30)];veth[-1]='physical'
+children={};notes={}
+try:
+ for point,cmd in [('tunnel',tunnel),('veth',veth)]:
+  p=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+  children[point]=p;notes[point]=b''
+  with selectors.DefaultSelector() as sel:
+   sel.register(p.stderr,selectors.EVENT_READ)
+   deadline=time.monotonic()+8
+   while b'listening on' not in notes[point] and time.monotonic()<deadline:
+    if not sel.select(.25):continue
+    chunk=os.read(p.stderr.fileno(),4096)
+    if not chunk:break
+    notes[point]+=chunk
+   assert b'listening on' in notes[point],(point,notes[point])
+ subprocess.run(['ip','netns','exec',client,'ping','-c','3','-W','2','10.77.0.1'],check=True,timeout=10)
+ # libpcap may deliver a buffered batch; allow it to flush before SIGINT.
+ time.sleep(1)
+ for p in children.values():p.send_signal(signal.SIGINT)
+ for point,p in children.items():
+  data,err=p.communicate(timeout=6)
+  rows=list(Pcap().feed(data));assert rows,(point,notes[point]+err)
+  if point=='tunnel':assert any(r[2]['protocol']=='ICMP' and '10.77.0.1' in (r[2]['src'],r[2]['dst']) for r in rows),rows
+  else:assert any(r[2]['protocol']=='TCP' and 1194 in (r[2]['sport'],r[2]['dport']) for r in rows),rows
+  assert re.search(rb'[0-9]+ packets? dropped by kernel',notes[point]+err),(point,notes[point]+err)
+ print('PASS: actual tcpdump metadata from TUN and encrypted transport (local TLS)')
+finally:
+ for p in children.values():
+  if p.poll() is None:
+   p.terminate()
+   try:p.communicate(timeout=5)
+   except subprocess.TimeoutExpired:p.kill();p.communicate()
+PY_INSPECTION
+ fi
  # Keep encrypted traffic flowing when the transport is removed.
  ip netns exec "$client" ping -i .1 10.77.0.1 > /dev/null 2>&1 & traffic_pid=$!
  sleep .3

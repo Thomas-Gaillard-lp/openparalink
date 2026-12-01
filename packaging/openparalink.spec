@@ -1,6 +1,6 @@
 Name:           openparalink
 Conflicts:      vpn-applications
-Version:        2.6.1
+Version:        2.7.0
 Release:        1%{?dist}
 Summary:        Open-source parallel VPN manager for Linux
 License:        GPL-3.0-or-later
@@ -11,7 +11,7 @@ Requires:       python3 >= 3.11
 Requires:       python3-pyqt6 openvpn >= 2.6 NetworkManager NetworkManager-openvpn
 Requires:       nftables iproute iputils curl ca-certificates sudo util-linux shadow-utils kf6-kwallet kdialog polkit libsecret
 Requires:       bash coreutils grep sed procps-ng
-Suggests:       firewalld
+Suggests:       firewalld tcpdump
 %description
 Graphical management of multiple independent OpenVPN network namespaces.
 Development beta; not affiliated with Proton.

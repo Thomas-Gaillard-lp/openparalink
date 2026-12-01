@@ -2,7 +2,7 @@
 <h1 align="center">Open ParaLink</h1>
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
-<p align="center"><strong>Version 2.6.1 · Private beta candidate · GPL-3.0-or-later</strong></p>
+<p align="center"><strong>Version 2.7.0 · Private beta candidate · GPL-3.0-or-later</strong></p>
 
 Open ParaLink lets you use several VPN connections at the same time and choose which applications use each connection, without routing your entire computer through a single VPN.
 
@@ -62,6 +62,10 @@ Inspect VPN and application logs, check connection health and review network-iso
 
 *Screenshots: Fedora KDE. The tray screenshot is from v2.5.4; the other screenshots are from v2.5.2 and retain the same main layout, but may show older dropdown styling and sidebar details. VPN public IP addresses in the Overview screenshot are redacted. The performance plot is an example of a restricted network, not a throughput or latency benchmark; missing direct ICMP replies are shown as crosses.*
 
+### Security — traffic isolation and inspection
+
+The Security tab displays per-connection guard checks, blocked-packet counters and unexpected postrouting observations. Optional short-duration numeric packet inspection uses tcpdump on the selected tunnel and its host veth. No persistent packet recording or application attribution is claimed. See [traffic inspection](docs/TRAFFIC-INSPECTION.md).
+
 ## Installation
 
 Download the appropriate package and its SHA-256 checksum file from [GitHub Releases](../../releases). This is a private beta: access requires a repository invitation, and packages are unsigned. Prefer a non-critical test computer or VM.
@@ -78,24 +82,24 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 | Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
 | Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
 
-The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrects explicit infrastructure cleanup and requires fresh kernel, packaging and desktop qualification. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrected explicit infrastructure cleanup and passed maintainer Fedora cleanup and independent disconnection tests. Version 2.7.0 adds local security counters and optional inspection; fresh kernel, packaging and desktop qualification is pending. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
 
 ### Fedora — native RPM (recommended)
 
 Open a terminal in the folder containing the package. Review dependencies before accepting the installation:
 
 ```bash
-sudo dnf install --assumeno ./openparalink-2.6.1-1.fc44.noarch.rpm
-sudo dnf install ./openparalink-2.6.1-1.fc44.noarch.rpm
+sudo dnf install --assumeno ./openparalink-2.7.0-1.fc44.noarch.rpm
+sudo dnf install ./openparalink-2.7.0-1.fc44.noarch.rpm
 ```
 
-For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.6.1-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
+For an existing native RPM installation, fully quit the manager first and use `sudo dnf upgrade ./openparalink-2.7.0-1.fc44.noarch.rpm` instead. Do not mix the native RPM and standalone installation.
 
-**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.6.1-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
+**Alternative: Fedora graphical installer.** Mark `Open-ParaLink-v2.7.0-Installer.run` executable and run it as your normal desktop user (not as root). Approve its graphical administrator prompt:
 
 ```bash
-chmod +x Open-ParaLink-v2.6.1-Installer.run
-./Open-ParaLink-v2.6.1-Installer.run
+chmod +x Open-ParaLink-v2.7.0-Installer.run
+./Open-ParaLink-v2.7.0-Installer.run
 ```
 
 ### Debian, Ubuntu and Linux Mint — DEB
@@ -103,13 +107,13 @@ chmod +x Open-ParaLink-v2.6.1-Installer.run
 On an approved test system, preview the package transaction:
 
 ```bash
-apt -s install ./openparalink_2.6.1-1_all.deb
+apt -s install ./openparalink_2.7.0-1_all.deb
 ```
 
 Only if the prerequisites are met and the proposed changes are acceptable:
 
 ```bash
-sudo apt install ./openparalink_2.6.1-1_all.deb
+sudo apt install ./openparalink_2.7.0-1_all.deb
 ```
 
 Linux Mint commonly uses UFW. Preserve it: follow the [firewall setup guide](docs/FIREWALL.md) to review IPv4 forwarding and exact endpoint allowances for the chosen slot. No competing firewall is installed automatically. This path remains a qualification candidate, not turnkey Mint support.
@@ -119,8 +123,8 @@ Linux Mint commonly uses UFW. Preserve it: follow the [firewall setup guide](doc
 On an approved systemd/NetworkManager test system, inspect the package metadata and review the proposed installation before confirming:
 
 ```bash
-pacman -Qip ./openparalink-2.6.1-1-any.pkg.tar.zst
-sudo pacman -U ./openparalink-2.6.1-1-any.pkg.tar.zst
+pacman -Qip ./openparalink-2.7.0-1-any.pkg.tar.zst
+sudo pacman -U ./openparalink-2.7.0-1-any.pkg.tar.zst
 ```
 
 See the [distribution guide](DISTRIBUTIONS.txt) for building from the PKGBUILD and the required manual cleanup before Arch package removal. Do not bypass package signature policies to install untrusted files.
@@ -177,7 +181,7 @@ Open ParaLink uses Linux network namespaces and two nftables boundaries per conn
 
 The project has **not undergone an independent security audit**. Network namespaces are not a complete desktop security boundary: traffic delegated to host desktop services, portals, IPC, external browser instances or malicious privileged software can escape the scope of the isolation mechanism. Application process observations and health indicators are advisory. The host guard cannot independently distinguish encrypted traffic from other packets addressed to the same permitted VPN endpoint if the primary guard fails. See the [threat model](docs/THREAT-MODEL.md). Do not rely on this beta for safety-critical anonymity. Use it on networks where VPN use is authorized.
 
-There is no application telemetry or automatic upload of diagnostics. Connectivity probes intentionally contact public services (including ipify and Cloudflare) to check reachability and public IP addresses. Performance monitoring is opt-in. Credentials can be stored in KWallet or Secret Service; imported profiles and private diagnostic data remain local. The default diagnostic export uses a fixed-vocabulary summary without raw logs or identifiers. Review every report before sharing, and never publish credentials, keys or unredacted profiles.
+There is no application telemetry or automatic upload of diagnostics. Connectivity probes intentionally contact public services (including ipify and Cloudflare) to check reachability and public IP addresses. Performance monitoring is opt-in. Background security counters are local and read-only; optional inspection does not persist packet metadata. A zero counter is not proof of absence of leaks. Credentials can be stored in KWallet or Secret Service; imported profiles and private diagnostic data remain local. The default diagnostic export uses a fixed-vocabulary summary without raw logs or identifiers. Review every report before sharing, and never publish credentials, keys or unredacted profiles.
 
 Report suspected security issues privately using the [security reporting policy](SECURITY.md). For the underlying threat model, see [SECURITY.txt](SECURITY.txt) and the [internal security review](SECURITY-REVIEW.txt).
 
@@ -187,6 +191,7 @@ The repository includes detailed references for users, testers and developers. S
 
 | Reference | What it covers |
 |---|---|
+| [Traffic inspection](docs/TRAFFIC-INSPECTION.md) | Counter meanings, capture limits, privacy and optional tcpdump installation. |
 | [Quick start](docs/QUICKSTART.md) | First installation, profile import, connection and application launch, tray controls and basic troubleshooting. |
 | [User guide](USER-GUIDE.txt) | Explanation of the interface, settings, monitoring, recovery and everyday operations. |
 | [Firewall setup](docs/FIREWALL.md) | Dual-layer guard, firewalld, UFW and custom forwarding policy setup, limitations and cleanup. |

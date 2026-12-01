@@ -18,18 +18,22 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/assets"
           bash packaging/build-deb.sh "$RUNNER_TEMP/assets"
-          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.6.1-Installer.run"
+          python3 packaging/build-installer.py "$RUNNER_TEMP/assets/Open-ParaLink-v2.7.0-Installer.run"
           dpkg-deb --info "$RUNNER_TEMP/assets/"*.deb
           dpkg-deb -x "$RUNNER_TEMP/assets/"*.deb "$RUNNER_TEMP/deb-extracted"
           test -x "$RUNNER_TEMP/deb-extracted/usr/bin/openparalink"
           test -r "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_report.py"
-          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.6.1-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
+          bash "$RUNNER_TEMP/assets/Open-ParaLink-v2.7.0-Installer.run" --extract-only "$RUNNER_TEMP/installer-extracted"
           cmp manager.py "$RUNNER_TEMP/installer-extracted/manager.py"
           cmp vpn-appsctl "$RUNNER_TEMP/installer-extracted/vpn-appsctl"
           cmp vpn_apps_instances.py "$RUNNER_TEMP/installer-extracted/vpn_apps_instances.py"
           cmp vpn_apps_instances.py "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_instances.py"
           cmp vpn_apps_host_guard.py "$RUNNER_TEMP/installer-extracted/vpn_apps_host_guard.py"
           cmp vpn_apps_host_guard.py "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn_apps_host_guard.py"
+          for module in vpn_apps_security.py vpn_apps_security_ui.py vpn_apps_inspect.py; do
+            cmp "$module" "$RUNNER_TEMP/installer-extracted/$module"
+            cmp "$module" "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/$module"
+          done
           grep -F -- '--disable-dco' "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn-appsctl"
           bash -n "$RUNNER_TEMP/deb-extracted/usr/lib/openparalink/vpn-appsctl"
           (cd "$RUNNER_TEMP/assets" && sha256sum *.deb *.run > SHA256SUMS-deb-installer.txt)
@@ -38,7 +42,7 @@ jobs:
           for image in debian:12 debian:13 ubuntu:24.04; do
             docker run --rm -v "$RUNNER_TEMP/assets:/assets:ro" "$image" sh -ec '
               apt-get update -qq
-              apt-get -s install /assets/openparalink_2.6.1-1_all.deb > /tmp/plan
+              apt-get -s install /assets/openparalink_2.7.0-1_all.deb > /tmp/plan
               cat /tmp/plan
               if grep -Eq "^Inst (firewalld|ufw) " /tmp/plan; then
                 echo "Unexpected automatic firewall installation" >&2; exit 1

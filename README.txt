@@ -193,3 +193,7 @@ such. No change to VPN transport or firewall configuration.
 2.6.1 candidate: host-side per-slot nftables filtering and NAT supplement the
 namespace guard. Firewalld is optional; UFW/custom policies need admin-approved
 forwarding, never a competing firewall installation. See docs/FIREWALL.md.
+
+2.7.0 candidate: Security page provides local aggregate guard counters and
+optional short-lived packet metadata inspection (tcpdump optional). See
+docs/TRAFFIC-INSPECTION.md in source or the native package documentation.

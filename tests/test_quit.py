@@ -15,7 +15,7 @@ class QuitTests(unittest.TestCase):
   self.tray_type=Mock();self.tray_type.isSystemTrayAvailable.return_value=True
   self.env={'QMessageBox':self.msg,'QApplication':types.SimpleNamespace(instance=lambda:self.app),'QSystemTrayIcon':self.tray_type,'SLOTS':SLOTS,'HELPER':'/helper','time':self.clock}
   exec(compile(module,'manager.py','exec'),self.env)
-  self.m=Mock();m=self.m;m.busy=False;m.network_busy=False;m.quit_pending=False;m.quit_requested=False;m.manual_stops=set();m.recoveries={i:Recovery() for i in SLOTS};m.recoveries[1].reset('Milano');m.recoveries[1].schedule(0);m.performance_pages={1:Mock(running=False),2:Mock(running=False)};m.buttons=[]
+  self.m=Mock();m=self.m;m.busy=False;m.network_busy=False;m.quit_pending=False;m.quit_requested=False;m.manual_stops=set();m.recoveries={i:Recovery() for i in SLOTS};m.recoveries[1].reset('Milano');m.recoveries[1].schedule(0);m.performance_pages={1:Mock(running=False),2:Mock(running=False)};m.security=Mock(running=False);m.buttons=[]
   for name in methods:setattr(m,name,types.MethodType(self.env[name],m))
   def work(kind,fn):m.busy=True;self.kind=kind;self.action=fn
   m.work.side_effect=work;m.sudo.return_value=''
@@ -36,7 +36,7 @@ class QuitTests(unittest.TestCase):
  def test_failed_authorization_or_cleanup_retains_gui(self):
   self.request();self.m.finished(self.kind,False,'authorization denied');self.assertFalse(self.m.quit_pending);self.assertFalse(self.m.quit_requested);self.m.pages.setEnabled.assert_called_with(True);self.m.refresh.assert_called_once();self.msg.warning.assert_called_once();self.app.quit.assert_not_called();self.m.tray.hide.assert_not_called()
  def test_performance_and_recovery_cancelled(self):
-  self.request();self.assertEqual(self.m.manual_stops,set(SLOTS));self.assertTrue(all(r.due is None for r in self.m.recoveries.values()));self.assertTrue(all(p.stop.call_count==1 for p in self.m.performance_pages.values()));self.m.pages.setEnabled.assert_called_with(False)
+  self.request();self.assertEqual(self.m.manual_stops,set(SLOTS));self.assertTrue(all(r.due is None for r in self.m.recoveries.values()));self.assertTrue(all(p.stop.call_count==1 for p in self.m.performance_pages.values()));self.m.security.stop.assert_called_once();self.m.pages.setEnabled.assert_called_with(False)
  def test_reentrant_request_blocked(self):
   self.m.quit_pending=True;self.m.quit_manager();self.m.work.assert_not_called();self.msg.question.assert_not_called()
  def test_monitor_timeout_does_not_claim_shutdown(self):

@@ -49,7 +49,7 @@ class HostGuardTests(unittest.TestCase):
         self.assertIn('hook prerouting priority -150', rules)
         self.assertIn('hook input priority -150', rules)
         self.assertIn('hook forward priority -150', rules)
-        self.assertIn('oifname "vpn-host-2" drop', rules)
+        self.assertIn('oifname "vpn-host-2" counter drop', rules)
         self.assertIn('ct state established,related accept', rules)
         self.assertIn('hook postrouting priority 99', rules)
         self.assertEqual(rules.count('masquerade'), 1)
