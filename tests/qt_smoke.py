@@ -35,12 +35,16 @@ with tempfile.TemporaryDirectory() as home:
         session={1:dict(pid=123,identity='123',started=1,server='Lab')}
         with patch.object(security_ui,'read_sample',return_value=None):
             window.security.refresh(session,{1})
-            assert 'Unverified' in window.security.overview.item(0,1).text()
+            assert 'Unverified' in window.security.overview.item(0,0).text()
         sample=dict(namespace_ok=True,host_ok=True,checked=time.monotonic(),counters={k:[0,0] for k in KEYS})
         sample['counters']['namespace_blocked']=[12,720]
         with patch.object(security_ui,'read_sample',side_effect=lambda i,d:sample if d else None):
             assert not window.security.refresh(session,{1})
-            assert window.security.overview.item(0,2).text()=='12'
+            assert window.security.overview.item(0,1).text()=='12'
+            assert window.security.overview.columnCount()==3
+            assert 'Rules verified' not in window.security.overview.item(0,0).text()
+            assert window.security.detail.text().startswith('No unexpected postrouting packets observed · ')
+            assert 'Namespace guard: verified' in window.security.detail.toolTip()
             sample['counters']['unexpected_postrouting']=[1,60]
             assert window.security.refresh(session,{1})
             assert 'WARNING' in window.security.detail.text()

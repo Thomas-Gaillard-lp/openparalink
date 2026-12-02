@@ -34,8 +34,8 @@ def summary(slot, session, report, reserved=False):
     if not (report['namespace_ok'] and report['host_ok']):state='WARNING — guard verification failed'
     elif unexpected is not None and unexpected[0]>0:
         state='WARNING — unexpected postrouting traffic observed' if c.get('local_control') is not None else 'WARNING — unclassified legacy postrouting traffic; reconnect'
-    elif any(v is None for v in c.values()):state='Rules verified · counters incomplete (reconnect if upgraded)'
-    else:state='Rules verified · no unexpected postrouting packets observed'
+    elif any(v is None for v in c.values()):state='Counters incomplete (reconnect if upgraded)'
+    else:state='No unexpected postrouting packets observed'
     return state,[amount(c[k]) for k in ('namespace_blocked','host_blocked_out','host_blocked_in','transport','unexpected_postrouting')],f'{max(0,int(time.monotonic()-report["checked"]))} s ago'
 
 
@@ -122,7 +122,7 @@ class SecurityPage(QWidget):
             if description:label(v,description,'muted')
             return v
         overview=panel('Connection protection','Automatic local monitoring · no capture or extra external requests.')
-        self.overview=FitTable(len(SLOTS),['Connection','Protection','Blocked','Sample'],(30,40,16,14))
+        self.overview=FitTable(len(SLOTS),['Connection','Blocked','Sample'],(60,22,18))
         self.overview.setMinimumHeight(78);self.overview.setMaximumHeight(300)
         for i in SLOTS:self.overview.setRowHidden(i-1,True)
         overview.addWidget(self.overview)
@@ -194,15 +194,16 @@ class SecurityPage(QWidget):
             total='Unavailable'
             if r and r['counters']['namespace_blocked'] is not None and r['counters']['host_blocked_out'] is not None:
                 total=f'{r["counters"]["namespace_blocked"][0]+r["counters"]["host_blocked_out"][0]:,}'
-            short=('Warning' if status.startswith('WARNING') else 'Unverified' if status.startswith('Unverified') else 'Inactive' if status=='Inactive' else 'Counters incomplete' if 'incomplete' in status else 'Rules verified')
+            short=('Warning' if status.startswith('WARNING') else 'Unverified' if status.startswith('Unverified') else 'Inactive' if status=='Inactive' else 'Counters incomplete' if 'incomplete' in status else '')
+            display_title=f'{title} · {short}' if short else title
             self.overview.setRowHidden(i-1,not d and i not in reserved)
-            for col,value in enumerate((title,short,total,age)):
+            for col,value in enumerate((display_title,total,age)):
                 item=self.overview.item(i-1,col)
                 if item is None:self.overview.setItem(i-1,col,QTableWidgetItem(value))
                 elif item.text()!=value:item.setText(value)
-                self.overview.item(i-1,col).setToolTip(status if col==1 else value)
-                if col==1:
-                    self.overview.item(i-1,col).setForeground(QBrush(QColor('#fee75c' if short=='Warning' else '#57f287' if short=='Rules verified' else '#b5bac1')))
+                self.overview.item(i-1,col).setToolTip(f'{title}\n{status}' if col==0 else value)
+                if col==0:
+                    self.overview.item(i-1,col).setForeground(QBrush(QColor('#fee75c' if short=='Warning' else '#b5bac1' if short else '#dbdee1')))
         visible=sum(not self.overview.isRowHidden(i-1) for i in SLOTS)
         if visible and not self.running and self.overview.isRowHidden(self.slot.currentIndex()):
             self.slot.setCurrentIndex(next(i-1 for i in SLOTS if not self.overview.isRowHidden(i-1)))
@@ -217,8 +218,9 @@ class SecurityPage(QWidget):
         i=self.slot.currentData();d,r,reserved=self.reports.get(i,(None,None,False))
         status,counts,age=summary(i,d,r,reserved)
         guards='Namespace guard: '+('verified' if r and r['namespace_ok'] else 'unverified')+' · Host guard: '+('verified' if r and r['host_ok'] else 'unverified')
-        self.detail.setText(f'{status} · {age}\n{guards}')
-        style='background:#232428; border-radius:6px; padding:10px; font-weight:600; color:'+('#fee75c' if status.startswith('WARNING') else '#57f287' if status.startswith('Rules verified') and 'incomplete' not in status else '#dbdee1')+';'
+        self.detail.setText(f'{status} · {age}')
+        self.detail.setToolTip(guards)
+        style='background:#232428; border-radius:6px; padding:10px; font-weight:600; color:'+('#fee75c' if status.startswith('WARNING') else '#57f287' if status=='No unexpected postrouting packets observed' else '#dbdee1')+';'
         if self.detail.styleSheet()!=style:self.detail.setStyleSheet(style)
         for widget,value in zip(self.metric_values,counts+[amount(r['counters'].get('local_control')) if r else 'Unavailable']):widget.setText(value)
         if i in SLOTS and not self.overview.isRowHidden(i-1) and self.overview.currentRow()!=i-1:self.overview.selectRow(i-1)
