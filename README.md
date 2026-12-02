@@ -32,39 +32,37 @@ Open ParaLink is a **VPN manager, not a VPN provider**. It does not include a VP
 
 ### Overview — independent VPN connections
 
-<p align="center"><img src="docs/screenshots/overview.png" width="880" alt="Overview showing two active VPN connections with independent status and public IP checks"></p>
-
 Add and manage multiple VPN connections without disconnecting the others. Each connection has its own location, TCP/UDP transport, destination port, uptime and health status. Compare the direct and VPN public IP addresses, reconnect a failed tunnel, or disconnect individual connections independently.
 
-### Applications and locations
+<p align="center"><img src="docs/screenshots/overview.png" width="820" alt="Overview showing three active VPN connections with independent status and public IP checks"></p>
 
-| Application routing | Location management |
-|---|---|
-| [![Applications](docs/screenshots/applications.png)](docs/screenshots/applications.png) | [![Locations](docs/screenshots/locations.png)](docs/screenshots/locations.png) |
-| Register installed applications or executable files. Launch each through a chosen active VPN and optionally save a preferred location. Supported Flatpak apps can be registered through a suitable executable wrapper. | Import, rename and remove compatible `.ovpn` profiles. Compare server TCP handshake times to help choose a location. This test does not measure UDP, game or voice latency. |
+### Applications — choose a VPN for each application
 
-### Performance and settings
+Register installed applications or executable files. Launch each through a chosen active VPN and optionally save a preferred location. Supported Flatpak apps can be registered through a suitable executable wrapper. Process inspection provides best-effort observations of application placement, not proof of complete traffic isolation.
 
-| Performance monitoring | Settings |
-|---|---|
-| [![Performance](docs/screenshots/performance.png)](docs/screenshots/performance.png) | [![Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| Opt-in monitoring of direct and isolated connectivity, latency, jitter, loss and TCP retransmissions, with independent sessions and CSV/JSON exports. | Configure keyring credentials, desktop startup, per-location destination ports, experimental connection tuning and optional automatic recovery. The namespace Kill Switch remains mandatory. |
+<p align="center"><img src="docs/screenshots/applications.png" width="820" alt="Application list with saved VPN preferences"></p>
 
-### System tray — manage connections and running applications
+### Locations — manage your VPN profiles
 
-<p align="center"><img src="docs/screenshots/tray.png" width="180" alt="Open ParaLink v2.5.4 tray menu showing two VPNs and close actions for Discord and Deluge"></p>
+Import, rename and remove compatible `.ovpn` profiles. Compare server TCP handshake times to help choose a location. This test does not measure UDP, game or voice latency.
 
-View the health of each connection, add a new tunnel, close tracked applications individually, disconnect all VPNs or quit the manager. The list of close actions updates as applications are launched and closed; each entry identifies the associated VPN slot. Closing a tracked application leaves its VPN and other applications running. Launch applications from the main window, where the target VPN can be selected explicitly.
+<p align="center"><img src="docs/screenshots/locations.png" width="820" alt="VPN profile management and server TCP latency testing"></p>
+
+### Security — traffic isolation and inspection
+
+The redesigned Security dashboard displays per-connection guard checks, blocked-packet counters, expected VPN transport, local network-control traffic and unexpected postrouting observations. Ordinary blocked packets are not alerts. Local IGMP and IPv6 initialization traffic on the same virtual link is classified separately, without relaxing firewall enforcement. The responsive connection and inspection tables fit the available viewport; full packet details remain accessible.
+
+<p align="center"><img src="docs/screenshots/security.png" width="820" alt="Security dashboard showing three connections, local control counters and no observed unexpected postrouting traffic"></p>
+
+Optional short-duration numeric packet inspection uses tcpdump on the selected tunnel and its host veth. It is local, bounded and opt-in, with automatic termination and loss reporting. No payload display, DNS-name decoding, persistent packet recording or application attribution is claimed. Background security monitoring uses local counters rather than packet capture or extra external requests. See [traffic inspection](docs/TRAFFIC-INSPECTION.md).
 
 ### Diagnostics and recovery
 
 Inspect VPN and application logs, check connection health and review network-isolation evidence. Privacy-safe diagnostic summaries are available for bug reports. If a tunnel fails unexpectedly, reconnect manually or enable bounded automatic recovery using saved credentials. A green shield represents a recent successful health check, not a continuous guarantee that every application packet is isolated.
 
-*Screenshots: Fedora KDE. The tray screenshot is from v2.5.4; the other screenshots are from v2.5.2 and retain the same main layout, but may show older dropdown styling and sidebar details. VPN public IP addresses in the Overview screenshot are redacted. The performance plot is an example of a restricted network, not a throughput or latency benchmark; missing direct ICMP replies are shown as crosses.*
+<p align="center"><img src="docs/screenshots/diagnostics.png" width="820" alt="Connection-specific troubleshooting and application information"></p>
 
-### Security — traffic isolation and inspection
-
-The Security tab displays per-connection guard checks, blocked-packet counters and unexpected postrouting observations. Optional short-duration numeric packet inspection uses tcpdump on the selected tunnel and its host veth. No persistent packet recording or application attribution is claimed. See [traffic inspection](docs/TRAFFIC-INSPECTION.md).
+Unused, verified empty namespace infrastructure is reclaimed on normal desktop disconnection and shutdown. Older idle slots are reconciled during authorized connection allocation; occupied or uncertain resources remain isolated.
 
 ## Installation
 
@@ -78,11 +76,11 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 
 | Distribution | Package | Qualification |
 |---|---|---|
-| Fedora 44+ KDE | `.rpm` or Fedora-only `.run` | v2.5.4 native RPM tested by the maintainer on Fedora 44; standalone installer built, latest runtime not separately qualified |
+| Fedora 44+ KDE | `.rpm` or Fedora-only `.run` | v2.7.2 native RPM tested by the maintainer on Fedora 44 KDE; standalone installer runtime not separately qualified |
 | Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
 | Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
 
-The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrected explicit infrastructure cleanup and passed maintainer Fedora cleanup and independent disconnection tests. Version 2.7.0 added local security counters and optional inspection; maintainer Fedora testing confirmed basic isolation, forced-failure recovery, inspection and lightweight operation. Version 2.7.1 introduced idle infrastructure reclamation (verified on Fedora) and initial local multicast classification. Version 2.7.2 handles IPv6 initialization observations and redesigns the Security page. Fresh kernel, packaging and desktop qualification is pending. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrected explicit infrastructure cleanup and passed maintainer Fedora cleanup and independent disconnection tests. Version 2.7.0 added local security counters and optional inspection; maintainer Fedora testing confirmed basic isolation, forced-failure recovery, inspection and lightweight operation. Version 2.7.1 introduced idle infrastructure reclamation (verified on Fedora) and initial local multicast classification. Version 2.7.2 handles IPv6 initialization observations and redesigns the Security page. The final v2.7.2 source passed GitHub CI on both main and develop, and maintainer Fedora desktop checks confirmed the revised Security interface and parallel VPN connectivity with no unexpected postrouting observations in the tested samples. Earlier v2.7.x desktop tests also confirmed fail-closed sampled connectivity during forced OpenVPN failure and Wi-Fi interruption, automatic recovery, and idle namespace cleanup. Public IPv6 environments, sustained stress and other desktop distributions remain incompletely qualified. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
 
 ### Fedora — native RPM (recommended)
 
@@ -149,6 +147,10 @@ In Open ParaLink, go to **Locations → Import VPN location**, select the file, 
 
 Go to **Overview → + Connection**, choose a location and destination port, then select **Connect**. Use your provider's OpenVPN credentials (for Proton, the separate OpenVPN/IKEv2 username and password, not your normal Proton account password). The administrator prompt uses your Linux login authentication. Credentials can optionally be saved in the system keyring via **Settings → General → Edit credentials** and the remember option.
 
+<p align="center"><img src="docs/screenshots/settings.png" width="820" alt="General settings for credential storage and desktop startup"></p>
+
+Configure per-location destination ports, experimental connection tuning and optional automatic recovery in Settings. The namespace Kill Switch remains mandatory.
+
 Verify the connection health and use **Check IPs** to compare the VPN and direct public IP addresses. To add another tunnel, use **+ Connection** again. The existing connection remains active.
 
 ### 3. Change the VPN port or protocol
@@ -163,9 +165,15 @@ Open **Applications → + Add application**. Choose an installed native applicat
 
 Fully close any existing instances of the application, select it in the list and click **Launch selected**. Choose the active VPN when prompted. Verify the application's own public IP where possible. Repeat for additional applications, choosing different connections if desired.
 
+<p align="center"><img src="docs/screenshots/application-vpn-selection.png" width="820" alt="Choose an active VPN when launching Discord"></p>
+
 Simple executable wrappers can also be registered, including suitable Flatpak wrappers. Arbitrary systemd services, desktop launchers that delegate to existing instances and complex launch commands are not automatically isolated or supported as generic services. Adding an entry does not reroute an already-running program.
 
 ### 5. Close an application or disconnect a VPN
+
+<p align="center"><img src="docs/screenshots/tray.png" width="180" alt="System tray menu showing three active VPN connections"></p>
+
+The tray shows connection health, allows adding a tunnel, and exposes disconnect and quit controls. Tracked application close actions appear when applicable.
 
 Right-click the tray icon and choose **Close [application] · #[slot]** to request graceful closure of a tracked launch without disconnecting its VPN. Save work beforehand. If closure cannot be confirmed, close the remaining windows normally.
 
@@ -174,6 +182,16 @@ To stop a tunnel, use **Overview → Disconnect selected**. Intentional disconne
 ### 6. Diagnose a problem or compare connection quality
 
 Use **Diagnostics** to select a connection and view its VPN log, application log or diagnostic summary. For support, prefer the privacy-safe summary and review it before sharing. Use **Performance** to select a connection and start an opt-in measurement session; compare sessions under similar network load. Keep advanced tuning at profile defaults unless you have a specific reason to change it.
+
+Opt-in monitoring compares direct and isolated connectivity, latency, jitter, loss and TCP retransmissions, with independent sessions and CSV/JSON exports. ICMP results are not game or voice latency measurements.
+
+<p align="center"><img src="docs/screenshots/performance.png" width="820" alt="Performance monitoring controls and direct versus VPN latency plot"></p>
+
+Review previous sessions and compare the latest session for each connection.
+
+<p align="center"><img src="docs/screenshots/performance-comparison.png" width="820" alt="Performance session comparison and report export controls"></p>
+
+*Screenshots: Open ParaLink v2.7.2 on Fedora KDE. The performance views are shown before recording; they are not benchmark results. Public IPs shown in the overview are VPN exit addresses.*
 
 ## Security and privacy
 
