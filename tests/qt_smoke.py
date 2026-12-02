@@ -48,10 +48,24 @@ with tempfile.TemporaryDirectory() as home:
         window.security.rows.append(dict(timestamp=100,length=60,src='10.203.0.2',dst='198.18.0.2',sport=40000,dport=443,point='veth',protocol='TCP',status='Endpoint match (out)'))
         window.security.render_packets()
         assert window.security.table.rowCount()==1
+        window.security.table.setCurrentCell(0,3)
+        assert '10.203.0.2:40000' in window.security.packet_detail.text()
+        assert '198.18.0.2:443' in window.security.packet_detail.text()
+        assert window.security.overview.isRowHidden(1)
+        from PyQt6.QtCore import Qt
+        for width in (760,1020,1450,820):
+            window.resize(width,700);app.processEvents();app.processEvents()
+            for table in (window.security.overview,window.security.table):
+                assert table.horizontalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+                assert table.horizontalHeader().length()==table.viewport().width(),(width,table.horizontalHeader().length(),table.viewport().width())
+                assert table.horizontalScrollBar().maximum()==0
+            assert window.pages.currentWidget().horizontalScrollBar().maximum()==0
+
         window.security.filter.setCurrentIndex(1)
         assert window.security.table.rowCount()==0
         window.security.clear()
         assert not window.security.rows
+        assert "10.203.0.2" not in window.security.packet_detail.text()
         # Actual Qt menu actions are independent of the Overview selection.
         window.tray_rows=[(3,'#3 · Milano','healthy'),(4,'#4 · Marseille','healthy')]
         window.launch_rows=(('a'*32,3,'Close Discord · #3'),('b'*32,4,'Close Deluge · #4'))

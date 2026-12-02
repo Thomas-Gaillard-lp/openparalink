@@ -205,3 +205,7 @@ ownership are preserved. Security monitoring separately counts the narrow
 same-veth local multicast control observations seen in Fedora testing. No
 firewall permissions are relaxed. See docs/FIREWALL.md and
 docs/TRAFFIC-INSPECTION.md. Fresh runtime qualification is pending.
+
+2.7.2 maintenance candidate: adds narrowly scoped IPv6 initialization observations
+and a responsive Security dashboard using the existing dark theme. Firewall
+enforcement and resource lifecycle are unchanged. Fresh qualification required.

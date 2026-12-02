@@ -102,6 +102,9 @@ install_host 1 198.18.0.2 tcp 443
 # Also migrate the exact counted v2.7.0 observer without discarding ownership.
 ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import rules,parameters,nft,write_marker,matches;p=parameters(1,"198.18.0.2","tcp",443);nft("-f","-",data="delete table inet opl_host_1\n"+rules(**p,local_observation=False));write_marker(p,Path(sys.argv[1]));assert matches(p)' "$tmp"
 install_host 1 198.18.0.2 tcp 443
+# Retained v2.7.1 exact observation rules must remain verifiable and replaceable.
+ip netns exec "$gw" python3 -c 'import sys;from pathlib import Path;from vpn_apps_host_guard import rules,parameters,nft,write_marker,matches;p=parameters(1,"198.18.0.2","tcp",443);nft("-f","-",data="delete table inet opl_host_1\n"+rules(**p,ipv6_initialization=False));write_marker(p,Path(sys.argv[1]));assert matches(p)' "$tmp"
+install_host 1 198.18.0.2 tcp 443
 install_host 2 198.18.0.3 udp 1194
 install_ns "$a" 198.18.0.2 tcp 443
 install_ns "$b" 198.18.0.3 udp 1194

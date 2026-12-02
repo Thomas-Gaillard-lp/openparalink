@@ -47,7 +47,8 @@ def host_sample(text, p):
     if normalize(text) == normalize(rules(**p, counted=False)):
         return True, None
     legacy_observation = normalize(text) == normalize(rules(**p, local_observation=False))
-    if not legacy_observation and normalize(text) != normalize(rules(**p)):
+    if not legacy_observation and normalize(text) not in (normalize(rules(**p)),
+                                                         normalize(rules(**p, ipv6_initialization=False))):
         return False, None
     _, host, _ = names(p['slot'])
     chains = {}

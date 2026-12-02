@@ -143,7 +143,7 @@ class Manager(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowIcon(vpn_icon())
-        self.setWindowTitle('Open ParaLink v2.7.1')
+        self.setWindowTitle('Open ParaLink v2.7.2')
         self.resize(1020,700)
         self.setMinimumSize(760,520)
         DIR.mkdir(mode=0o700,exist_ok=True)
@@ -253,7 +253,7 @@ class Manager(QWidget):
         self.sidebar_note.setObjectName('sidebarNote')
         self.sidebar_note.setWordWrap(True)
         nav.addWidget(self.sidebar_note)
-        version=QLabel('2.7.1')
+        version=QLabel('2.7.2')
         version.setObjectName('muted')
         nav.addWidget(version)
         self.layout.addWidget(sidebar)
@@ -472,7 +472,7 @@ class Manager(QWidget):
         self.button(h,'Diagnostics',self.diagnostics)
         self.button(h,'Application log',self.application_log)
         h.addStretch()
-        about=card(diag,'About Open ParaLink','Version 2.7.1 · Linux · OpenVPN TCP / UDP')
+        about=card(diag,'About Open ParaLink','Version 2.7.2 · Linux · OpenVPN TCP / UDP')
         about_text=QLabel('Independent application VPN routing. Not affiliated with Proton.\nOpen. Parallel. Private. · GPL-3.0-or-later\nSee the packaged user guide and security notes for limitations.')
         about_text.setWordWrap(True)
         about.addWidget(about_text)
@@ -500,9 +500,8 @@ class Manager(QWidget):
         h.addStretch()
         performance.addStretch()
         security=page('Security','Verify the managed firewall boundaries and inspect traffic locally when needed.')
-        security_card=card(security,'Traffic isolation','Observations are not a guarantee of anonymity or proof that no traffic ever escaped.')
         self.security=SecurityPage(HELPER,ASK,lambda i:self.sessions().get(i),Selector,self)
-        security_card.addWidget(self.security)
+        security.addWidget(self.security)
         security.addStretch()
         self.tray=QSystemTrayIcon(connection_icon('stopped'),self)
         self.tray_menu=QMenu(self)
@@ -674,7 +673,7 @@ class Manager(QWidget):
         slot=self.diagnostic_slot
         def action():
             import platform
-            return 'Open ParaLink v2.7.1\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
+            return 'Open ParaLink v2.7.2\nKernel: '+platform.release()+'\n'+self.sudo([HELPER,'diagnostics'],slot=slot)
         self.work('Diagnostics',action)
     def auto_changed(self,on):
         if not on:
@@ -1559,7 +1558,7 @@ class Manager(QWidget):
         if not pathlib.Path(path).suffix:
             path+='.json'
         try:
-            pathlib.Path(path).write_text(json.dumps({'version':'2.7.1','runs':runs},indent=2,allow_nan=False))
+            pathlib.Path(path).write_text(json.dumps({'version':'2.7.2','runs':runs},indent=2,allow_nan=False))
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))
     def offer_reconnect(self,slot):

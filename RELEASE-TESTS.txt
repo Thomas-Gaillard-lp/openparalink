@@ -159,3 +159,12 @@ Fresh CI and Fedora cleanup/reconnect qualification required before release.
 missing/changed guard status, session turnover, bounded capture and stop,
 source failure, loss reporting and privacy. Test both TCP and UDP and shutdown
 while inspection is running. No high-risk or independent-audit claim.
+
+2.7.2 targeted acceptance: after clean upgrade and new connection, confirm
+that unspecified-source MLDv2 and DAD Neighbor Solicitation startup traffic
+contributes to Local control, not Unexpected postrouting. Verify both guards
+remain valid and unexpected traffic is still reported. Resize Security across
+760, 1020 and 1450 px widths; no horizontal scrollbar or clipped panels,
+and full packet metadata remains accessible through selection/tooltips.
+Verify disconnect reclaims idle infrastructure and two concurrent VPNs remain
+independent. No routine reboot needed for a clean v2.7.1 upgrade.

@@ -1,4 +1,4 @@
-# Threat model — Open ParaLink 2.7.1 candidate
+# Threat model — Open ParaLink 2.7.2 candidate
 
 ## Scope and trust
 
@@ -58,7 +58,7 @@ clients. Test Fedora, Debian/Ubuntu/Mint and Arch. Unit tests and successful
 package builds do not substitute for kernel/desktop tests or an independent
 security assessment. No safety-critical recommendation for this private beta.
 
-## Security observation (2.7.1)
+## Security observation (2.7.2)
 
 Counters are not proof of no leaks. They observe managed hooks, not host IPC
 or physical wire egress. Missing/changed rules or stale samples are unknown.

@@ -28,7 +28,7 @@ HEALTH_KEYS = {'guard_ok': 'Health guard probe', 'dns_ok': 'Application DNS prob
 
 def safe_summary(kind, raw):
     """Return constant labels and validated enumerated states only."""
-    lines = ['Open ParaLink 2.7.1 — privacy-safe summary',
+    lines = ['Open ParaLink 2.7.2 — privacy-safe summary',
              'Snapshot only; not a leak test or proof of current connectivity.']
     if kind != 'Diagnostics':
         lines.append('Raw VPN/application logs omitted. Describe the failure manually.')

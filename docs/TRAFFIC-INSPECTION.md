@@ -1,4 +1,4 @@
-# Traffic isolation and inspection — v2.7.1 candidate
+# Traffic isolation and inspection — v2.7.2 candidate
 
 ## Automatic background monitoring
 
@@ -22,7 +22,10 @@ The Security page shows both guard checks and counters per VPN slot:
   point with the configured source, endpoint, protocol and destination port.
 * **Local control (same veth):** host-side IPv4 IGMPv3 membership reports to
   224.0.0.22 (TTL 1), IPv6 link-local MLDv2 reports to ff02::16 (hop limit 1),
-  and IPv6 link-local router solicitations to ff02::2 (hop limit 255), only
+  IPv6 link-local router solicitations to ff02::2 (hop limit 255), MLDv2 reports
+  from the unspecified address :: to ff02::16 (hop limit 1), and Duplicate
+  Address Detection Neighbor Solicitations from :: to ff02::1:ff00:0/104
+  (hop limit 255, ICMPv6 code 0), only
   when both input and output metadata name the same managed host veth.
   These narrow observations are counted separately; they do not grant any
   firewall permission. In particular, arbitrary multicast and IPv6 traffic
@@ -39,7 +42,8 @@ namespace output chain, including the new observation chain. Unmodified legacy
 v2.6 guards are accepted for protection and safe cleanup but show unavailable
 counters until a fresh connection. Exact v2.7.0 counted tables are also accepted,
 with the local-control counter unavailable; reconnect to obtain the corrected
-classification. Nonzero legacy postrouting observations are reported as
+classification. Exact v2.7.1 tables also remain verifiable; reconnect for the
+additional IPv6 initialization classification. Nonzero legacy postrouting observations are reported as
 unclassified, not silently rewritten as zero. Before downgrading, quit and use the newer controller's `cleanup-all` to remove its owned counter-equipped guards. Tampered rules or missing samples are not
 reported as zero unexpected traffic. The observation chain has no blocking or
 permitting override; its base-chain return uses the accept policy, and later
@@ -106,3 +110,7 @@ share screenshots containing addresses without redacting them.
 
 - [nftables manual](https://www.netfilter.org/projects/nftables/manpage.html): hook priorities, independent base-chain verdicts and packet/byte counters.
 - [tcpdump manual](https://www.tcpdump.org/manpages/tcpdump.1.html): non-promiscuous capture, snap length, privilege dropping and loss statistics.
+
+The Security page uses compact protection, event and inspection panels. Tables
+fit their current viewport; long values have full tooltips, and selecting a
+packet exposes its complete numeric metadata below the table.

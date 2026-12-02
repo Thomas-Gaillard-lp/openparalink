@@ -27,7 +27,7 @@ class Counters(unittest.TestCase):
     def text(self):
         text=host.rules(**self.p)
         # Mimic real nft output with distinct counters in each rule.
-        values=iter(range(1,10))
+        values=iter(range(1,12))
         import re
         return re.sub(r'\bcounter\b',lambda _:f'counter packets {(n:=next(values))} bytes {n*60}',text)
     def test_namespace_legacy_and_counted(self):
@@ -38,7 +38,7 @@ class Counters(unittest.TestCase):
             self.assertEqual(security.namespace_sample(change,ENDPOINT,989),(False,None))
     def test_host_exact_counts(self):
         ok,c=security.host_sample(self.text(),self.p)
-        self.assertTrue(ok);self.assertEqual(c,dict(host_blocked_out=(6,360),host_blocked_in=(4,240),transport=(5,300),unexpected_postrouting=(9,540),local_control=(21,1260)))
+        self.assertTrue(ok);self.assertEqual(c,dict(host_blocked_out=(6,360),host_blocked_in=(4,240),transport=(5,300),unexpected_postrouting=(11,660),local_control=(40,2400)))
     def test_host_legacy_rules_accepted_no_fake_zero(self):
         self.assertEqual(security.host_sample(host.rules(**self.p,counted=False),self.p),(True,None))
     def test_v270_counter_migration_without_false_zero(self):
@@ -51,18 +51,32 @@ class Counters(unittest.TestCase):
     def test_local_control_is_narrow_and_observation_only(self):
         new=host.rules(**self.p);old=host.rules(**self.p,local_observation=False)
         local=[line for line in new.splitlines() if 'iifname "vpn-host" oifname "vpn-host"' in line]
-        self.assertEqual(len(local),3)
+        self.assertEqual(len(local),5)
         self.assertTrue(all('counter return' in line and 'accept' not in line for line in local))
         self.assertIn('ip saddr 10.203.0.1 ip daddr 224.0.0.22 ip ttl 1 igmp type membership-report-v3',local[0])
         self.assertIn('ip6 saddr fe80::/10 ip6 daddr ff02::16 ip6 hoplimit 1 icmpv6 type mld2-listener-report',local[1])
         self.assertIn('ip6 saddr fe80::/10 ip6 daddr ff02::2 ip6 hoplimit 255 icmpv6 type nd-router-solicit',local[2])
+        self.assertIn('ip6 saddr :: ip6 daddr ff02::16 ip6 hoplimit 1 icmpv6 type mld2-listener-report',local[3])
+        self.assertIn('ip6 saddr :: ip6 daddr ff02::1:ff00:0/104 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit icmpv6 code 0',local[4])
         self.assertEqual('\n'.join(line for line in new.splitlines() if line not in local)+'\n',old)
+        self.assertEqual('\n'.join(line for line in new.splitlines() if line not in local[3:])+'\n',host.rules(**self.p,ipv6_initialization=False))
         other=host.rules(**dict(self.p,slot=5));self.assertIn('iifname "vpn-host-5" oifname "vpn-host-5" ip saddr 10.203.0.17',other)
+    def test_v271_counter_migration(self):
+        import re
+        values=iter(range(1,10))
+        text=re.sub(r'\bcounter\b',lambda _:f'counter packets {(n:=next(values))} bytes {n*60}',host.rules(**self.p,ipv6_initialization=False))
+        ok,c=security.host_sample(text,self.p)
+        self.assertTrue(ok);self.assertEqual(c['local_control'],(21,1260));self.assertEqual(c['unexpected_postrouting'],(9,540))
+        with patch.object(host,'nft',return_value=text):self.assertTrue(host.matches(self.p))
+    def test_ipv6_initialization_observation_mutations_rejected(self):
+        for old,new in (('ip6 saddr :: ','ip6 saddr ::/0 '),('ff02::1:ff00:0/104','ff02::/16'),('icmpv6 code 0','icmpv6 code 1'),('nd-neighbor-solicit','nd-neighbor-advert'),('oifname "vpn-host"','oifname "eth0"')):
+            self.assertEqual(security.host_sample(self.text().replace(old,new),self.p),(False,None))
     def test_modified_host_observer_or_guard_rejected(self):
-        for text in (self.text().replace('bytes 60 drop','bytes 60 accept'),self.text().replace('priority 98','priority 97'),self.text().replace('counter packets 9 bytes 540','accept'),self.text().replace('ip6 hoplimit 255','ip6 hoplimit 254'),self.text().replace('tcp dport 443','tcp dport 8443')):
+        for text in (self.text().replace('bytes 60 drop','bytes 60 accept'),self.text().replace('priority 98','priority 97'),self.text().replace('counter packets 11 bytes 660','accept'),self.text().replace('ip6 hoplimit 255','ip6 hoplimit 254'),self.text().replace('tcp dport 443','tcp dport 8443')):
             self.assertEqual(security.host_sample(text,self.p),(False,None))
     def test_counter_values_are_not_verdicts(self):
         with patch.object(host,'nft',return_value=self.text()):self.assertTrue(host.matches(self.p))
+        with patch.object(host,'nft',return_value=self.text().replace('icmpv6 code 0','icmpv6 code no-route')):self.assertTrue(host.matches(self.p))
         with patch.object(host,'nft',return_value=host.rules(**self.p,counted=False)):self.assertTrue(host.matches(self.p))
     @unittest.skipUnless(os.geteuid()==0,'root fixture')
     def test_status_ownership_freshness_identity_and_no_addresses(self):

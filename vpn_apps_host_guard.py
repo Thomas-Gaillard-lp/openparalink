@@ -34,7 +34,7 @@ def names(slot):
             '10.203.0.' + str(4 * (slot - 1) + 2))
 
 
-def rules(slot, address, protocol, port, counted=True, local_observation=True):
+def rules(slot, address, protocol, port, counted=True, local_observation=True, ipv6_initialization=True):
     p = parameters(slot, address, protocol, port)
     table, host, peer = names(slot)
     match = f'iifname "{host}" ip saddr {peer} ip daddr {p["address"]} {protocol} dport {port}'
@@ -53,6 +53,10 @@ def rules(slot, address, protocol, port, counted=True, local_observation=True):
   {same} ip6 saddr fe80::/10 ip6 daddr ff02::16 ip6 hoplimit 1 icmpv6 type mld2-listener-report counter return
   {same} ip6 saddr fe80::/10 ip6 daddr ff02::2 ip6 hoplimit 255 icmpv6 type nd-router-solicit counter return
 ''' if local_observation else ''
+    if local_observation and ipv6_initialization:
+        local += f'''  {same} ip6 saddr :: ip6 daddr ff02::16 ip6 hoplimit 1 icmpv6 type mld2-listener-report counter return
+  {same} ip6 saddr :: ip6 daddr ff02::1:ff00:0/104 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit icmpv6 code 0 counter return
+'''
     observation = f''' chain opl_observe {{
   type filter hook postrouting priority 98; policy accept;
   {match} counter return
@@ -94,6 +98,8 @@ def normalize(text):
         line = re.sub(r'\s*,\s*', ',', ' '.join(line.split()))
         line = re.sub(r'ct state (?:\{ ?)?(?:established,related|related,established)(?: ?\})? accept$',
                       'ct state established,related accept', line)
+        # nft may print the zero ICMPv6 code by its symbolic name.
+        line = re.sub(r'icmpv6 code no-route(?= |$)', 'icmpv6 code 0', line)
         line = re.sub(r'\bcounter packets [0-9]+ bytes [0-9]+(?= |$)', 'counter', line)
         lines.append(line)
     return '\n'.join(lines)
@@ -114,6 +120,7 @@ def matches(p):
     table, _, _ = names(p['slot'])
     live = normalize(nft('-y', 'list', 'table', 'inet', table))
     return live in (normalize(rules(**p)), normalize(rules(**p, local_observation=False)),
+                    normalize(rules(**p, ipv6_initialization=False)),
                     normalize(rules(**p, counted=False)))
 
 

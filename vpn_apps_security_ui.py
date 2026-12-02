@@ -10,9 +10,11 @@ import subprocess
 import threading
 import time
 
-from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtCore import QTimer, Qt, QEvent, pyqtSignal
+from PyQt6.QtGui import QColor, QBrush
 from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QPlainTextEdit,
-                             QMessageBox,QTableWidget,QTableWidgetItem,QAbstractItemView,QHeaderView)
+                             QMessageBox,QTableWidget,QTableWidgetItem,QAbstractItemView,QHeaderView,
+                             QFrame,QGridLayout,QSizePolicy)
 from vpn_apps_security import read_sample
 from vpn_apps_instances import SLOTS
 
@@ -37,6 +39,65 @@ def summary(slot, session, report, reserved=False):
     return state,[amount(c[k]) for k in ('namespace_blocked','host_blocked_out','host_blocked_in','transport','unexpected_postrouting')],f'{max(0,int(time.monotonic()-report["checked"]))} s ago'
 
 
+class FitTable(QTableWidget):
+    """Allocate every column from the actual viewport, not its contents."""
+    def __init__(self, rows, labels, weights):
+        super().__init__(rows,len(labels))
+        self.weights=weights
+        self._fit_width=None
+        self.setHorizontalHeaderLabels(labels)
+        for col,text in enumerate(labels):self.horizontalHeaderItem(col).setToolTip(text)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(True)
+        self.setWordWrap(False)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(32)
+        header=self.horizontalHeader()
+        header.setMinimumSectionSize(1)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setStretchLastSection(False)
+        self.viewport().installEventFilter(self)
+        self.setStyleSheet("""
+          QTableWidget { background:#232428; alternate-background-color:#292b30;
+            border:0; border-radius:6px; selection-background-color:#424b96; }
+          QHeaderView::section { background:#35373c; color:#b5bac1;
+            border:0; padding:5px 3px; font-weight:600; }
+          QTableWidget::item { padding:3px; }
+        """)
+
+    def fit_columns(self):
+        width=self.viewport().width()
+        if not hasattr(self,'weights') or width<len(self.weights) or width==self._fit_width:return
+        self._fit_width=width
+        total=sum(self.weights)
+        previous=0
+        cumulative=0
+        for col,weight in enumerate(self.weights):
+            cumulative+=weight
+            end=width*cumulative//total
+            self.setColumnWidth(col,max(1,end-previous))
+            previous=end
+
+    def eventFilter(self,watched,event):
+        if watched is self.viewport() and event.type()==QEvent.Type.Resize:
+            QTimer.singleShot(0,self.fit_columns)
+        return super().eventFilter(watched,event)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.fit_columns()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        QTimer.singleShot(0,self.fit_columns)
+
+
 class SecurityPage(QWidget):
     finished=pyqtSignal(str)
     def __init__(self,helper,ask,session,selector,parent=None):
@@ -46,41 +107,65 @@ class SecurityPage(QWidget):
         self.reports={};self.evicted=0
         self.last_warning={};self.last_notice={};self.history=deque(maxlen=100)
         layout=QVBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(12)
-        def label(text):
-            x=QLabel(text);x.setWordWrap(True);layout.addWidget(x);return x
-        label('Background monitoring · automatic while a tunnel is active. No packet capture or extra external requests.')
-        self.overview=QTableWidget(len(SLOTS),4);self.overview.setHorizontalHeaderLabels(['Connection','Rule verification / observation','Outbound blocked*','Last sample'])
-        self.overview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.overview.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.overview.verticalHeader().hide()
-        header=self.overview.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for col,width in enumerate((125,315,155,100)):self.overview.setColumnWidth(col,width)
-        header.setStretchLastSection(True)
-        self.overview.setMinimumHeight(270);layout.addWidget(self.overview)
+        def label(parent,text,name=None):
+            x=QLabel(text);x.setWordWrap(True)
+            if name:x.setObjectName(name)
+            x.setMinimumWidth(0)
+            x.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+            x.setTextFormat(Qt.TextFormat.PlainText)
+            parent.addWidget(x);return x
+        def panel(title,description=None):
+            frame=QFrame();frame.setObjectName('panel')
+            v=QVBoxLayout(frame);v.setContentsMargins(14,14,14,14);v.setSpacing(9)
+            layout.addWidget(frame)
+            label(v,title,'sectionTitle')
+            if description:label(v,description,'muted')
+            return v
+        overview=panel('Connection protection','Automatic local monitoring · no capture or extra external requests.')
+        self.overview=FitTable(len(SLOTS),['Connection','Protection','Blocked','Sample'],(30,40,16,14))
+        self.overview.setMinimumHeight(78);self.overview.setMaximumHeight(300)
+        for i in SLOTS:self.overview.setRowHidden(i-1,True)
+        overview.addWidget(self.overview)
+        self.empty_overview=label(overview,'No active connections to monitor.','muted')
+        self.overview.hide()
         self.slot=selector();[self.slot.addItem(f'Connection #{i}',i) for i in SLOTS]
-        layout.addWidget(self.slot);self.slot.currentIndexChanged.connect(self.render_detail)
-        self.detail=label('No active connection')
-        note=label('* Namespace and host drops are terminal decisions at different boundaries; inbound drops are separate. Counters reset when rules are recreated. Postrouting is before host SNAT, not proof of physical egress. Host IPC delegation, endpoint encryption and traffic outside managed interfaces are not verified.')
-        note.setObjectName('muted')
-        heading=label('Security events · current manager session');heading.setObjectName('sectionTitle')
-        self.history_view=QPlainTextEdit();self.history_view.setReadOnly(True);self.history_view.setMaximumBlockCount(100);self.history_view.setMaximumHeight(115);layout.addWidget(self.history_view)
-        self.history_view.setPlaceholderText('No verification warnings observed. Ordinary blocked packets are not alerts.')
-        heading=label('Live packet inspection');heading.setObjectName('sectionTitle')
-        label('Optional, temporary header metadata capture on the selected tunnel and its host veth. No payload display, DNS-name decoding, file capture or automatic export. Addresses may be sensitive; clear the view after use. App attribution is not available.')
-        controls=QHBoxLayout();layout.addLayout(controls)
-        self.duration=selector();[self.duration.addItem(f'{n} seconds' if n<300 else '5 minutes',n) for n in (30,60,300)];self.duration.setCurrentIndex(1);controls.addWidget(self.duration)
-        self.start_button=QPushButton('Start inspection');self.start_button.clicked.connect(self.start);controls.addWidget(self.start_button)
+        self.slot.setSizeAdjustPolicy(self.slot.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.slot.setMinimumContentsLength(8)
+        label(overview,'Connection details and capture target','muted')
+        overview.addWidget(self.slot);self.slot.currentIndexChanged.connect(self.render_detail)
+        self.overview.cellClicked.connect(self.select_connection)
+        self.detail=label(overview,'No active connection')
+        self.detail.setStyleSheet('background:#232428; border-radius:6px; padding:10px; font-weight:600;')
+        metrics=QGridLayout();metrics.setSpacing(8);overview.addLayout(metrics)
+        self.metric_values=[]
+        for index,title in enumerate(('Namespace blocked','Host blocked outbound','Host blocked inbound','Expected transport','Unexpected postrouting','Local control (same veth)')):
+            tile=QFrame();tile.setStyleSheet('QFrame {background:#232428; border-radius:6px;}')
+            box=QVBoxLayout(tile);box.setContentsMargins(9,8,9,8);box.setSpacing(3)
+            label(box,title,'muted')
+            value=label(box,'Unavailable');value.setStyleSheet('font-weight:600;')
+            self.metric_values.append(value);metrics.addWidget(tile,index//2,index%2)
+        metrics.setColumnStretch(0,1);metrics.setColumnStretch(1,1)
+        self.scope_button=QPushButton('What does monitoring verify?');self.scope_button.setCheckable(True);overview.addWidget(self.scope_button)
+        note=label(overview,'Namespace and host drops are terminal decisions at different boundaries; inbound drops are separate. Counters reset when rules are recreated. Observations do not establish anonymity or absence of all leaks. Postrouting is before host SNAT, not proof of physical egress. Host IPC delegation, endpoint encryption and traffic outside managed interfaces are not verified.','muted')
+        note.hide();self.scope_button.toggled.connect(note.setVisible)
+        events=panel('Security events','Warnings from the current manager session. Ordinary blocked packets are not alerts.')
+        self.history_view=QPlainTextEdit();self.history_view.setReadOnly(True);self.history_view.setMaximumBlockCount(100);self.history_view.setMaximumHeight(100);events.addWidget(self.history_view)
+        self.history_view.setPlaceholderText('No verification warnings observed.')
+        inspection=panel('Live packet inspection','Optional, temporary header metadata capture on the selected tunnel and its host veth. Addresses and ports may be sensitive.')
+        controls=QHBoxLayout();controls.setSpacing(6);inspection.addLayout(controls)
+        self.duration=selector();[self.duration.addItem(f'{n} seconds' if n<300 else '5 minutes',n) for n in (30,60,300)];self.duration.setCurrentIndex(1);self.duration.setSizeAdjustPolicy(self.duration.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.duration.setMinimumContentsLength(6);controls.addWidget(self.duration,1)
+        self.start_button=QPushButton('Start');self.start_button.setProperty('role','primary');self.start_button.clicked.connect(self.start);controls.addWidget(self.start_button)
         self.stop_button=QPushButton('Stop');self.stop_button.setEnabled(False);self.stop_button.clicked.connect(self.stop);controls.addWidget(self.stop_button)
         self.clear_button=QPushButton('Clear');self.clear_button.clicked.connect(self.clear);controls.addWidget(self.clear_button)
-        self.filter=selector();[self.filter.addItem(x,x) for x in ('All packets','Tunnel','Host veth','Unexpected / unclassified veth')];layout.addWidget(self.filter);self.filter.currentIndexChanged.connect(self.render_packets)
-        self.state=label('Inspection inactive · requires optional tcpdump package.')
-        self.counts=label('No captured metadata.')
-        self.table=QTableWidget(0,7);self.table.setHorizontalHeaderLabels(['Time (local)','Point','Protocol','Source','Destination','Bytes','Observation'])
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers);self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for col,width in enumerate((108,82,80,175,175,72,210)):self.table.setColumnWidth(col,width)
-        self.table.horizontalHeader().setStretchLastSection(True);self.table.setMinimumHeight(300);layout.addWidget(self.table)
+        self.filter=selector();[self.filter.addItem(x,x) for x in ('All packets','Tunnel','Host veth','Unexpected / unclassified veth')];self.filter.setSizeAdjustPolicy(self.filter.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.filter.setMinimumContentsLength(8);inspection.addWidget(self.filter);self.filter.currentIndexChanged.connect(self.render_packets)
+        self.state=label(inspection,'Inspection inactive · requires optional tcpdump package.','muted')
+        self.counts=label(inspection,'No captured metadata.','muted')
+        self.table=FitTable(0,['Time','Point','Proto','Source','Destination','Bytes','Result'],(15,9,9,22,22,8,15))
+        self.table.setMinimumHeight(270);inspection.addWidget(self.table)
+        self.packet_detail=label(inspection,'Select a packet to view its complete metadata.','muted')
+        self.packet_detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.table.currentCellChanged.connect(self.show_packet_detail)
+        label(inspection,'No payload display, DNS-name decoding, file capture, automatic export or app attribution. Clear the view after use.','muted')
         self.timer=QTimer(self);self.timer.timeout.connect(self.drain);self.timer.setInterval(500)
         self.finished.connect(self.ended)
 
@@ -109,11 +194,22 @@ class SecurityPage(QWidget):
             total='Unavailable'
             if r and r['counters']['namespace_blocked'] is not None and r['counters']['host_blocked_out'] is not None:
                 total=f'{r["counters"]["namespace_blocked"][0]+r["counters"]["host_blocked_out"][0]:,}'
-            for col,value in enumerate((title,status,total,age)):
+            short=('Warning' if status.startswith('WARNING') else 'Unverified' if status.startswith('Unverified') else 'Inactive' if status=='Inactive' else 'Counters incomplete' if 'incomplete' in status else 'Rules verified')
+            self.overview.setRowHidden(i-1,not d and i not in reserved)
+            for col,value in enumerate((title,short,total,age)):
                 item=self.overview.item(i-1,col)
                 if item is None:self.overview.setItem(i-1,col,QTableWidgetItem(value))
                 elif item.text()!=value:item.setText(value)
-                self.overview.item(i-1,col).setToolTip(value)
+                self.overview.item(i-1,col).setToolTip(status if col==1 else value)
+                if col==1:
+                    self.overview.item(i-1,col).setForeground(QBrush(QColor('#fee75c' if short=='Warning' else '#57f287' if short=='Rules verified' else '#b5bac1')))
+        visible=sum(not self.overview.isRowHidden(i-1) for i in SLOTS)
+        if visible and not self.running and self.overview.isRowHidden(self.slot.currentIndex()):
+            self.slot.setCurrentIndex(next(i-1 for i in SLOTS if not self.overview.isRowHidden(i-1)))
+        self.overview.setVisible(bool(visible))
+        self.empty_overview.setVisible(not visible)
+        self.overview.setFixedHeight(min(300,max(78,self.overview.horizontalHeader().height()+32*visible+4)))
+        self.overview.fit_columns()
         self.render_detail()
         return notices
 
@@ -121,7 +217,22 @@ class SecurityPage(QWidget):
         i=self.slot.currentData();d,r,reserved=self.reports.get(i,(None,None,False))
         status,counts,age=summary(i,d,r,reserved)
         guards='Namespace guard: '+('verified' if r and r['namespace_ok'] else 'unverified')+' · Host guard: '+('verified' if r and r['host_ok'] else 'unverified')
-        self.detail.setText(f'{status} · {age}\n{guards}\nNamespace blocked: {counts[0]}\nHost blocked outbound: {counts[1]}\nHost blocked inbound: {counts[2]}\nExpected transport at postrouting: {counts[3]}\nUnexpected postrouting: {counts[4]}\nLocal control (same veth): {amount(r["counters"].get("local_control")) if r else "Unavailable"}')
+        self.detail.setText(f'{status} · {age}\n{guards}')
+        style='background:#232428; border-radius:6px; padding:10px; font-weight:600; color:'+('#fee75c' if status.startswith('WARNING') else '#57f287' if status.startswith('Rules verified') and 'incomplete' not in status else '#dbdee1')+';'
+        if self.detail.styleSheet()!=style:self.detail.setStyleSheet(style)
+        for widget,value in zip(self.metric_values,counts+[amount(r['counters'].get('local_control')) if r else 'Unavailable']):widget.setText(value)
+        if i in SLOTS and not self.overview.isRowHidden(i-1) and self.overview.currentRow()!=i-1:self.overview.selectRow(i-1)
+
+    def select_connection(self,row,_column):
+        if not self.running:self.slot.setCurrentIndex(row)
+        else:self.overview.selectRow(self.slot.currentIndex())
+
+    def show_packet_detail(self,*_):
+        row=self.table.currentRow()
+        if row<0 or any(self.table.item(row,c) is None for c in range(7)):
+            self.packet_detail.setText('Select a packet to view its complete metadata.');return
+        values=[self.table.item(row,c).text() for c in range(7)]
+        self.packet_detail.setText(f'{values[0]} · {values[1]} · {values[2]} · {values[5]} bytes\nSource: {values[3]}\nDestination: {values[4]}\nObservation: {values[6]}')
 
     def start(self):
         if self.running:return
@@ -216,12 +327,13 @@ class SecurityPage(QWidget):
                     item=self.table.item(index,col)
                     if item is None:self.table.setItem(index,col,QTableWidgetItem(str(v)))
                     else:item.setText(str(v))
-                    if col in (3,4,6):self.table.item(index,col).setToolTip(str(v))
+                    self.table.item(index,col).setToolTip(str(v))
         finally:self.table.setUpdatesEnabled(True)
+        self.table.fit_columns();self.show_packet_detail()
         self.counts.setText(f'{len(rows):,} displayed · {len(self.rows):,} retained · {self.evicted:,} older records evicted (memory limit).')
 
     def clear(self):
-        self.rows.clear();self.evicted=0;self.table.setRowCount(0);self.counts.setText('No captured metadata.')
+        self.rows.clear();self.evicted=0;self.table.setRowCount(0);self.counts.setText('No captured metadata.');self.show_packet_detail()
 
     def ended(self,reason):
         self.drain();self.timer.stop();self.running=False

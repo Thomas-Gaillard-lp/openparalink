@@ -1,3 +1,9 @@
+## v2.7.2 — maintenance candidate
+
+- Count narrowly constrained same-veth MLDv2 reports with unspecified IPv6 source and Duplicate Address Detection Neighbor Solicitations as local control; retain exact legacy v2.7.1 guard compatibility. No enforcement changes.
+- Redesign Security into themed protection, events and inspection panels; fit both tables to their viewport, hide inactive overview rows, expose complete packet metadata on selection, and retain all monitoring scope notes.
+- Preserve v2.7.1 resource reclamation, automatic recovery and capture limits. Fresh real-kernel and desktop qualification required.
+
 ## v2.7.1 — maintenance candidate
 
 - Separate narrowly matched same-veth IGMPv3, MLDv2 and IPv6 router-solicitation observations from unexpected postrouting traffic. Keep terminal enforcement and legacy table verification unchanged; old observations remain explicitly unclassified.
