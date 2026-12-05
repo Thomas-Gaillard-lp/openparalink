@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y python3-pyqt6 iproute2 nftables iputils-ping curl openvpn openssl tcpdump
+        run: sudo apt-get update && sudo apt-get install -y python3-pyqt6 iproute2 nftables iputils-ping curl openvpn openssl tcpdump wireguard-tools
       - name: Syntax and regression suite (including root-only fixtures)
         run: |
           python3 -m compileall -q .
@@ -33,3 +33,5 @@ jobs:
         run: sudo bash tests/host-guard-lab.sh
       - name: Real OpenVPN TCP lifecycle and endpoint route fallback (local TLS only)
         run: sudo bash tests/openvpn-tcp-lab.sh
+      - name: Real native WireGuard namespace and firewall lab (local peers only)
+        run: sudo bash tests/wireguard-lab.sh

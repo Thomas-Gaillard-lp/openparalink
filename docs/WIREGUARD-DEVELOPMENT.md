@@ -35,3 +35,63 @@ Compare this against the simpler host-birth design (no veth, fewer resources, re
 - Add optional `wireguard-tools` dependency handling, packaging coverage and an explicit missing-dependency diagnostic before enabling the runtime.
 
 No network/Qt/packaging qualification of WireGuard is possible until a backend exists. The package-1 tests use synthetic keys and isolated temporary directories only.
+
+## Package 2 — experimental native data plane
+
+The proposed two-namespace topology now has an implementation in
+`vpn_apps_wireguard_runtime.py`. It is **not an enabled backend**. No existing
+OpenVPN controller command, active registry, GUI, version, installer dependency
+or launch path has changed. This is an importable, root-only, lab-scoped runtime
+which holds the existing manager lock for the entire session. Do not execute
+the lab on a personal machine or alongside the installed application.
+
+- Uses slot-specific `opl-wg-app-N` and `opl-wg-tx-N` namespaces, the existing
+  per-slot host veth names and /30 address plan, and `opl_host_N` host guards.
+- Creates the kernel interface in the transport namespace and moves it into
+  the application namespace. The latter has only loopback and wg0, and its
+  default IPv4 route points at wg0. The transport namespace has only loopback
+  and its veth, and a single endpoint /32 route (no default route).
+- Installs default-drop namespace guards and the independent host guard before
+  enabling links. Transport egress is limited to the configured source,
+  destination and UDP port, with no OpenVPN socket-UID assumption. Returning
+  UDP must match the fixed peer and established connection; related IPv4 ICMP
+  is permitted for network errors. No transport apps may be launched.
+- Revalidates the profile and passes canonical IPv4-only `wg setconf` input
+  via stdin. Never runs wg-quick or places private keys in command arguments.
+- Supplies the profile's numeric DNS servers through the application's
+  namespace resolver file. Disables unsupported IPv6 in both namespaces and
+  omits IPv6 AllowedIPs. OS-specific NSS, D-Bus and desktop application DNS
+  behavior must still be qualified before release.
+- Checks live namespace identity, interface types, reciprocal veth indices,
+  namespace/host firewall rules, peer endpoint, AllowedIPs and route structure.
+  This is **not a health or Internet reachability result**. A changed endpoint
+  cannot expand the transport/host allowlists; reauthorization is not supported.
+- Teardown checks namespace identity and residents, deletes the tunnel and
+  transport link before removing the host guard, and refuses ambiguous owned
+  resources. It uses in-memory ownership only: interrupted controller death,
+  retained namespace references and concurrent real application launching
+  require the persistent reconciliation and locking work in package 3.
+- Host forwarding must already be enabled and existing host policy must permit
+  the permitted transport. No global sysctl, host default route, or existing
+  firewall policy is changed. Production firewalld integration is deferred.
+  A missing `wg` binary gives an explicit dependency error; CI installs
+  wireguard-tools, but stable package dependencies remain unchanged.
+- The experimental context is intentionally not a complete implementation of
+  the package-1 Backend protocol. Package 3 will integrate the slot registry,
+  persistent ownership and profile rename/remove/uninstall/recovery policies;
+  package 4 will integrate verified reachability, UI, reporting and inspection;
+  package 5 will qualify the mixed runtime and production packages.
+
+### Validation
+
+`tests/test_wireguard_runtime.py` covers guard rendering, activation order,
+IPv4-only kernel configuration, secret handling, missing dependency, root
+restriction and conservative cleanup. `tests/wireguard-lab.sh` is a root-only
+GitHub Actions fixture with an isolated gateway and local kernel WireGuard
+peer, generated ephemeral keys and no external network route. It exercises
+setup failure rollback, a handshake and inner IPv4 probe, outer UDP packet
+capture and counters, a local DNS response, raw-frame host ingress rejection,
+direct path blocking, IPv6 failure, default-route loss, endpoint mismatch and
+cleanup. The real fixture must pass on a privileged CI runner; mock tests
+cannot establish kernel isolation. Mixed OpenVPN/WireGuard operation and
+crash recovery remain later-package gates.
