@@ -2,7 +2,7 @@
 <h1 align="center">Open ParaLink</h1>
 <p align="center"><strong>Open. Parallel. Private.</strong></p>
 <p align="center">Open-source parallel VPN management for Linux.</p>
-<p align="center"><strong>Version 2.8.0 · Beta candidate · GPL-3.0-or-later</strong></p>
+<p align="center"><strong>Version 2.8.0 · GPL-3.0-or-later</strong></p>
 
 Open ParaLink lets you use several VPN connections at the same time and choose which applications use each connection, without routing your entire computer through a single VPN.
 
@@ -66,7 +66,7 @@ Unused, verified empty namespace infrastructure is reclaimed on normal desktop d
 
 ## Installation
 
-Download the appropriate package and its SHA-256 checksum file from [GitHub Releases](../../releases). The v2.8.0 candidate packages are unsigned; use only a trusted build and verify its checksum. Prefer a non-critical test computer or VM.
+Download the appropriate package and its SHA-256 checksum file from [GitHub Releases](../../releases). The v2.8.0 packages are unsigned; use only a trusted build and verify its checksum. Prefer a non-critical test computer or VM.
 
 ### Requirements and qualification
 
@@ -76,11 +76,11 @@ Download the appropriate package and its SHA-256 checksum file from [GitHub Rele
 
 | Distribution | Package | Qualification |
 |---|---|---|
-| Fedora 44+ KDE | `.rpm` or Fedora-only `.run` | v2.7.2 native RPM previously tested; v2.8.0 mixed-backend desktop testing pending |
+| Fedora 44+ KDE | `.rpm` or Fedora-only `.run` | v2.8.0 native RPM: maintainer mixed-backend testing on Fedora 44 KDE; .run runtime not requalified |
 | Debian 12/13, Ubuntu 24.04+, Linux Mint 22+ | `.deb` | Packaging target; desktop runtime testing pending |
 | Arch Linux / EndeavourOS | `.pkg.tar.zst` | Packaging target; desktop runtime testing pending |
 
-The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrected explicit infrastructure cleanup and passed maintainer Fedora cleanup and independent disconnection tests. Version 2.7.0 added local security counters and optional inspection; maintainer Fedora testing confirmed basic isolation, forced-failure recovery, inspection and lightweight operation. Version 2.7.1 introduced idle infrastructure reclamation (verified on Fedora) and initial local multicast classification. Version 2.7.2 handles IPv6 initialization observations and redesigns the Security page. The final v2.7.2 source passed GitHub CI on both main and develop, and maintainer Fedora desktop checks confirmed the revised Security interface and parallel VPN connectivity with no unexpected postrouting observations in the tested samples. Earlier v2.7.x desktop tests also confirmed fail-closed sampled connectivity during forced OpenVPN failure and Wi-Fi interruption, automatic recovery, and idle namespace cleanup. v2.8.0 adds WireGuard alongside OpenVPN; real-provider mixed-protocol desktop testing, public IPv6 environments, sustained stress and other desktop distributions remain incompletely qualified. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
+The v2.5.4 baseline passed GitHub regression and namespace validation and maintainer Fedora desktop testing. Version 2.6.0 introduced a new host guard and broader firewall compatibility; its kernel lab passed and the maintainer verified both guards on Fedora. Version 2.6.1 corrected explicit infrastructure cleanup and passed maintainer Fedora cleanup and independent disconnection tests. Version 2.7.0 added local security counters and optional inspection; maintainer Fedora testing confirmed basic isolation, forced-failure recovery, inspection and lightweight operation. Version 2.7.1 introduced idle infrastructure reclamation (verified on Fedora) and initial local multicast classification. Version 2.7.2 handles IPv6 initialization observations and redesigns the Security page. The final v2.7.2 source passed GitHub CI on both main and develop, and maintainer Fedora desktop checks confirmed the revised Security interface and parallel VPN connectivity with no unexpected postrouting observations in the tested samples. Earlier v2.7.x desktop tests also confirmed fail-closed sampled connectivity during forced OpenVPN failure and Wi-Fi interruption, automatic recovery, and idle namespace cleanup. v2.8.0 adds WireGuard alongside OpenVPN. The maintainer reported passing CI and successful Fedora 44 KDE RPM upgrade and testing with simultaneous Proton VPN WireGuard and OpenVPN connections, including dual-stack profile import in IPv4-only mode, distinct application exit IPs, sampled IPv6 blocking, performance and security monitoring, live inspection, independent transport outages, recovery after a Wi-Fi interruption, and clean shutdown. WireGuard resumed within the first sampled interval after restoring its transport; the standalone OpenVPN outage recovery interval was not captured in full. See [release tests](RELEASE-TESTS.txt) for the evidence and limits. Public IPv6 environments, sustained stress, other desktop distributions and the remaining acceptance checklist items are not fully qualified. This does not constitute an independent security audit. See [distribution requirements](DISTRIBUTIONS.txt) before installing.
 
 ### Fedora — native RPM (recommended)
 

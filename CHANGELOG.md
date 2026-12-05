@@ -1,11 +1,11 @@
-## v2.8.0 — beta candidate
+## v2.8.0 — native WireGuard and parallel mixed-protocol connections
 
 - Accept provider-style dual-stack WireGuard profiles by validating and retaining only IPv4 client addresses and DNS; keep IPv6 transport and tunnel traffic disabled, with explicit errors for unsupported profiles.
 - Native WireGuard single-peer IPv4 profiles alongside OpenVPN TCP/UDP; automatic profile detection, independent guarded slots and a common application launch workflow.
 - WireGuard configuration and private keys are retained in root-only files; OpenVPN credentials continue using the system keyring when requested. No provider API or automatic key exchange is included.
 - Independent WireGuard application and transport namespaces, fixed UDP endpoint, fail-closed guards, bounded same-location recovery, scoped cleanup and no IPv6 fallback.
 - Shared performance measurements, key-free handshake/transfer counters, diagnostics and bounded immediate-mode live packet inspection.
-- Native package and standalone installer updates; real local mixed-backend kernel qualification and explicit desktop acceptance checklist. Real-provider and distro runtime qualification is pending.
+- Native package and standalone installer updates; real local mixed-backend kernel qualification and explicit desktop acceptance checklist. Maintainer Fedora 44 KDE tests confirmed real-provider mixed connectivity, sampled outage isolation, shared network recovery, monitoring and cleanup. Standalone OpenVPN recovery timing was not fully recorded; other distributions remain runtime qualification targets.
 
 ## v2.7.2 — maintenance candidate
 

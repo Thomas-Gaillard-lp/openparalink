@@ -169,7 +169,7 @@ and full packet metadata remains accessible through selection/tooltips.
 Verify disconnect reclaims idle infrastructure and two concurrent VPNs remain
 independent. No routine reboot needed for a clean v2.7.1 upgrade.
 
-v2.8.0 candidate acceptance:
+v2.8.0 automated and desktop acceptance:
 - Packages 1–4 add backend/profile validation, real disposable WireGuard
   namespace isolation, managed credentials/lifecycle and shared inspection.
   Package 4's corrected live capture fixture passed CI per maintainer report.
@@ -180,3 +180,46 @@ v2.8.0 candidate acceptance:
   CI on the exact candidate commit. Verify actual clean install/upgrade,
   keyring/profile retention and mixed real-provider desktop behavior before
   declaring this release stable. See docs/BETA-TESTING.md.
+
+v2.8.0 maintainer desktop validation — 2026-12-05 (Fedora 44 KDE):
+- Maintainer reported GitHub CI passing after the dual-stack import fix and
+  successful installation of the rebuilt native RPM. Exact run identifiers
+  and artifact hashes were not provided in the desktop report; rerun CI and
+  package builds on the exact release commit before publishing.
+- Imported an unmodified Proton dual-stack WireGuard configuration; IPv4
+  address, DNS and endpoint were used. Simultaneous Zurich WireGuard (UDP)
+  and Marseille OpenVPN (TCP) returned distinct VPN exit IPv4 addresses,
+  different from the host. Browser exit-IP samples matched each connection.
+  Neither managed namespace listed IPv6 addresses/routes; forced IPv6 HTTPS
+  probes failed. Direct egress and DNS leak coverage is sampled, not exhaustive.
+- Performance displayed the correct per-backend statistics; both short
+  samples had zero ICMP loss (10/10 and 5/5). Security snapshots reported
+  zero unexpected postrouting packets on both slots. Live capture showed
+  inner traffic and expected TCP/UDP outer endpoints; zero memory evictions
+  in the two reported samples.
+- Scoped 30-second WireGuard transport block: 8 packets/992 bytes dropped.
+  Zurich became unavailable while Marseille and the host remained reachable
+  in recorded samples. After rule removal at 23:03:17, the first successful
+  Zurich sample was 23:03:20. No host public-IP fallback was observed.
+  A prior reciprocal OpenVPN block showed Marseille unavailable while
+  Zurich and the host remained reachable; its isolated recovery interval
+  was not fully captured. The final report did not independently record
+  the second scheduled block's start/end/counters.
+- Shared Wi-Fi interruption: all three paths unavailable in samples from
+  23:04:41; host reachable at 23:04:56; both VPN exit IPs again observed at
+  23:05:02. This is sampled end-to-end recovery, not an exact reconnect time.
+- With two connections, the four reported userspace processes totalled
+  186,640 KiB RSS (182.3 MiB) and 0.6% summed lifetime-average CPU. Shared
+  mappings can be double-counted; kernel resources and unlisted processes
+  are excluded. No tcpdump worker was observed while inspection was stopped.
+- Final normal quit left no listed network namespaces, matching VPN
+  interfaces or matching OPL/OpenVPN/capture processes; only the existing
+  firewalld nftables table remained. A preceding cleanup check also showed
+  an empty /etc/netns listing.
+- This is a point-in-time maintainer qualification on one desktop, not an
+  independent security audit. Standalone installer runtime, other distros,
+  fresh install without WireGuard tools, explicit removal/uninstall,
+  extended stress, suspend/resume, firewall reload, hostile IPv6 networks,
+  full DNS/uplink leak auditing and remaining checklist items were not
+  separately established in this report. Keep IPv6 disabled in managed
+  connections and report the distribution/runtime qualification accurately.

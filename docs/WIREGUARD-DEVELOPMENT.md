@@ -1,6 +1,6 @@
 # WireGuard development — v2.8, packages 1–5
 
-Status: package 5 prepares the v2.8.0 beta candidate, with mixed-backend local kernel tests and packaging checks. Real-provider desktop and distribution runtime qualification are still pending; the stable release remains v2.7.2 until the acceptance gates pass. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
+Status: package 5 and the dual-stack import correction completed the v2.8.0 development cycle. CI passed per maintainer report; Fedora 44 KDE native RPM real-provider mixed-backend tests are recorded in RELEASE-TESTS.txt. Remaining desktop/distribution checks and independent auditing are not claimed complete. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
 
 ## Profile and backend contract
 
