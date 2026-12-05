@@ -29,3 +29,6 @@ credentials.txt
 auth.txt
 .coverage
 htmlcov/
+
+# WireGuard profiles can contain private keys.
+*.conf
