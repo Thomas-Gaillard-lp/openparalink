@@ -2,7 +2,7 @@
 import base64
 import unittest
 from vpn_apps_backends import Endpoint, Technology, legacy_endpoint
-from vpn_apps_wireguard import parse, detect_technology
+from vpn_apps_wireguard import parse, detect_technology, render_private_profile
 
 
 def key(n):
@@ -20,6 +20,10 @@ AllowedIPs = 0.0.0.0/0, ::/0
 Endpoint = 8.8.8.8:51820
 PersistentKeepalive = 25
 '''
+
+# Provider-style dual-stack addresses and DNS with synthetic keys.
+DUAL_STACK = PROFILE.replace('10.2.0.2/32', '10.2.0.2/32, 2a07:b944::2:2/128').replace(
+    'DNS = 10.2.0.1', 'DNS = 10.2.0.1, 2a07:b944::2:1')
 
 
 class FoundationTests(unittest.TestCase):
@@ -53,6 +57,38 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(p.dns, ('10.2.0.1',))
         self.assertEqual(p.keepalive, 25)
         self.assertEqual(p.public_metadata(), {'technology':'wireguard','protocol':'udp','address':'8.8.8.8','port':51820,'ports':[51820]})
+
+    def test_dual_stack_projects_to_ipv4(self):
+        from vpn_apps_wireguard_runtime import kernel_config
+        p = parse(DUAL_STACK)
+        self.assertEqual(p, parse(PROFILE))
+        self.assertEqual(parse(render_private_profile(p)), p)
+        self.assertNotIn('2a07:', render_private_profile(p))
+        self.assertNotIn('::/0', kernel_config(p))
+        self.assertEqual(p.allowed_ips, ('0.0.0.0/0', '::/0'))
+        reversed_lists = DUAL_STACK.replace('10.2.0.2/32, 2a07:b944::2:2/128',
+            '2a07:b944::2:2/128, 10.2.0.2/32').replace('10.2.0.1, 2a07:b944::2:1',
+            '2a07:b944::2:1, 10.2.0.1, 9.9.9.9')
+        self.assertEqual(parse(reversed_lists).address, p.address)
+        self.assertEqual(parse(reversed_lists).dns, ('10.2.0.1', '9.9.9.9'))
+
+    def test_dual_stack_rejects_unsupported_or_malformed(self):
+        for raw, message in [
+            (DUAL_STACK.replace('10.2.0.2/32, ', ''), 'IPv4 client address'),
+            (DUAL_STACK.replace('10.2.0.1, ', ''), 'IPv4 DNS server'),
+            (DUAL_STACK.replace('2a07:b944::2:2/128', '10.2.0.3/32'), 'IPv4 client address'),
+            (DUAL_STACK.replace('2a07:b944::2:2/128', 'not-an-address'), 'IPv4 client address'),
+            (DUAL_STACK.replace('2a07:b944::2:2/128', '2a07:b944::2:2'), 'IPv4 client address'),
+            (DUAL_STACK.replace('2a07:b944::2:2/128', '::ffff:10.2.0.2/128'), 'IPv4 client address'),
+            (DUAL_STACK.replace('2a07:b944::2:1', 'not-a-resolver'), 'IPv4 DNS server'),
+            (DUAL_STACK.replace('2a07:b944::2:1', 'fe80::1%eth0'), 'IPv4 DNS server'),
+            (DUAL_STACK.replace('8.8.8.8:51820', '[2001:db8::1]:51820'), 'IPv4 server endpoint'),
+            (DUAL_STACK.replace('0.0.0.0/0, ::/0', '::/0'), 'full-tunnel IPv4'),
+        ]:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message) as ctx:
+                    parse(raw)
+                self.assertNotIn(key(1), str(ctx.exception))
 
     def test_keys_and_render(self):
         p = parse(PROFILE + f'PresharedKey = {key(3)}\n')
@@ -105,9 +141,10 @@ class StorageTests(unittest.TestCase):
         if os.geteuid() != 0:
             self.skipTest('root-only private storage fixture')
         with tempfile.TemporaryDirectory() as d:
-            meta = stage_profile(d, 'Milano', PROFILE)
+            meta = stage_profile(d, 'Milano', DUAL_STACK)
             path = pathlib.Path(d)/'milano.conf'
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn('2a07:', path.read_text())
             self.assertEqual(meta, load_profile(d, 'MILANO').public_metadata())
             self.assertEqual(load_profile(d, 'milano'), parse(PROFILE))
             with self.assertRaises(FileExistsError):

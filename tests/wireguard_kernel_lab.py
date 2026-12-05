@@ -184,8 +184,8 @@ AllowedIPs = 10.77.0.2/32
     ip(SERVER, 'route', 'add', '10.77.0.2/32', 'dev', 'wg0')
     p = parse(f"""[Interface]
 PrivateKey = {client_private}
-Address = 10.77.0.2/32
-DNS = 10.77.0.1
+Address = 10.77.0.2/32, 2001:db8::2/128
+DNS = 10.77.0.1, 2001:db8::1
 [Peer]
 PublicKey = {server_public}
 AllowedIPs = 0.0.0.0/0, ::/0
@@ -221,7 +221,7 @@ Endpoint = {ENDPOINT}:{PORT}
 
     with session(1, p) as r:
         assert r.structure_ok()
-        assert 'nameserver 10.77.0.1' in ns(r.app, 'cat', '/etc/resolv.conf')
+        assert ns(r.app, 'cat', '/etc/resolv.conf').strip() == 'nameserver 10.77.0.1'
         # Capture actual outer UDP traffic at the veth while cleartext ICMP
         # traverses the inner interface. The gateway has no external uplink.
         cap = subprocess.Popen(['tcpdump', '-n', '-Q', 'in', '-i', r.instance.host,
@@ -386,7 +386,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                         try:child.communicate(timeout=5)
                         except subprocess.TimeoutExpired:child.kill();child.communicate()
             print('Managed latency probe, key-free peer metrics and actual capture boundaries verified',flush=True)
-            assert 'nameserver 10.77.0.1' in ns(i.name,'cat','/etc/resolv.conf')
+            assert ns(i.name,'cat','/etc/resolv.conf').strip() == 'nameserver 10.77.0.1'
             assert 'hosts: files dns' in ns(i.name,'cat','/etc/nsswitch.conf')
             # Attempt a second new connection in an occupied slot.
             try:

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Restricted WireGuard client profile parser. No commands, DNS or network changes.
 
-Stage 1 accepts a single-peer IPv4 full-tunnel profile with numeric public
-endpoint. An optional IPv6 default AllowedIPs entry is retained, not enabled.
+Accept a single-peer IPv4 full-tunnel profile with numeric public IPv4
+endpoint. Dual-stack address/DNS lists are validated and reduced to IPv4.
+An optional IPv6 default AllowedIPs entry is retained, not enabled.
 Never send an imported file to wg-quick. Render only validated wg fields.
 """
 import base64
@@ -118,23 +119,46 @@ def parse(raw):
     private = _key(interface['PrivateKey'])
     public = _key(peer['PublicKey'])
     shared = _key(peer['PresharedKey']) if 'PresharedKey' in peer else None
+    # Parse every entry, including unused IPv6 data, before projecting the
+    # profile onto the supported IPv4-only runtime. Never add a route or DNS
+    # server merely because the input mentions IPv6.
     try:
-        if '/' not in interface['Address']:
+        addresses = _items(interface['Address'])
+        if any('/' not in x or '%' in x for x in addresses):
             raise ValueError
-        addr = ipaddress.IPv4Interface(interface['Address'])
-        if addr.ip.is_unspecified or addr.ip.is_loopback or addr.ip.is_multicast or addr.ip.is_link_local or addr.ip.is_reserved:
+        parsed_addresses = tuple(ipaddress.ip_interface(x) for x in addresses)
+        if any(a.ip.is_unspecified or a.ip.is_loopback or a.ip.is_multicast or
+               a.ip.is_link_local or (a.version == 4 and a.ip.is_reserved) or
+               (a.version == 6 and a.ip.ipv4_mapped is not None)
+               for a in parsed_addresses):
             raise ValueError
-        dns = tuple(ipaddress.IPv4Address(x) for x in _items(interface['DNS']))
-        if any(a.is_unspecified or a.is_loopback or a.is_multicast or a.is_link_local or a.is_reserved for a in dns):
+        ipv4 = tuple(a for a in parsed_addresses if a.version == 4)
+        if len(ipv4) != 1:
             raise ValueError
-        allowed = _items(peer['AllowedIPs'])
-        if set(allowed) not in ({'0.0.0.0/0'}, {'0.0.0.0/0', '::/0'}):
+        addr = ipv4[0]
+    except (ValueError, TypeError):
+        raise _error('WireGuard requires exactly one valid IPv4 client address; optional IPv6 addresses are ignored') from None
+    try:
+        dns_items = _items(interface['DNS'])
+        if any('%' in x for x in dns_items):
+            raise ValueError
+        parsed_dns = tuple(ipaddress.ip_address(x) for x in dns_items)
+        if any(a.is_unspecified or a.is_loopback or a.is_multicast or
+               a.is_link_local or (a.version == 4 and a.is_reserved) or
+               (a.version == 6 and a.ipv4_mapped is not None)
+               for a in parsed_dns):
+            raise ValueError
+        dns = tuple(a for a in parsed_dns if a.version == 4)
+        if not dns:
             raise ValueError
     except (ValueError, TypeError):
-        raise _error('Only IPv4 client addresses, numeric IPv4 DNS and full-tunnel AllowedIPs are supported') from None
+        raise _error('WireGuard requires valid numeric DNS addresses including at least one IPv4 DNS server; IPv6 DNS is ignored') from None
+    allowed = _items(peer['AllowedIPs'])
+    if set(allowed) not in ({'0.0.0.0/0'}, {'0.0.0.0/0', '::/0'}):
+        raise _error('WireGuard requires full-tunnel IPv4 AllowedIPs (0.0.0.0/0), optionally with ::/0')
     endpoint_parts = peer['Endpoint'].split(':')
     if len(endpoint_parts) != 2:
-        raise _error('Expected numeric IPv4 endpoint and port')
+        raise _error('WireGuard requires a numeric IPv4 server endpoint and port; IPv6 endpoints are not supported')
     endpoint = Endpoint(Technology.WIREGUARD, 'udp', endpoint_parts[0], _integer(endpoint_parts[1], 1, 65535))
     mtu = _integer(interface['MTU'], 1280, 1500) if 'MTU' in interface else None
     keepalive = _integer(peer['PersistentKeepalive'], 0, 65535) if 'PersistentKeepalive' in peer else None

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout
 from test_import import m, PROFILE as OPENVPN
-from test_wireguard_foundation import PROFILE, key
+from test_wireguard_foundation import PROFILE, DUAL_STACK, key
 from vpn_apps_wireguard import parse
 from vpn_apps_instances import Instance, slot_reserved
 from vpn_apps_wireguard_runtime import app_rules, transport_rules
@@ -54,7 +54,7 @@ class ManagedTests(unittest.TestCase):
                     with patch('sys.argv',['locations','import']),patch('sys.stdin',io.StringIO(payload)),redirect_stdout(io.StringIO()):
                         m.main()
                 import_file('OpenVPN',OPENVPN)
-                import_file('WireGuard',PROFILE)
+                import_file('WireGuard',DUAL_STACK)
                 data=json.loads(reg.read_text())
                 self.assertEqual(data['WireGuard'],parse(PROFILE).public_metadata())
                 self.assertNotIn('technology',data['OpenVPN'])
@@ -62,6 +62,7 @@ class ManagedTests(unittest.TestCase):
                     self.assertNotIn(k,reg.read_text())
                 wg=base/'wireguard'/'wireguard.conf'
                 self.assertEqual(wg.stat().st_mode&0o777,0o600)
+                self.assertNotIn('2a07:',wg.read_text())
                 self.assertEqual(wg.parent.stat().st_mode&0o777,0o700)
                 self.assertEqual(m.wireguard_profile('WireGuard'),parse(PROFILE))
                 with patch('vpn_apps_wireguard_managed.PRIVATE',wg.parent),patch('vpn_apps_wireguard_managed.REG',reg):
