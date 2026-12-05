@@ -139,8 +139,10 @@ def capture_command(slot, point, duration=300, technology="openvpn"):
     if technology not in ('openvpn','wireguard'):raise ValueError('Invalid connection type')
     tunnel='wg0' if technology=='wireguard' else 'tun0'
     # No user-supplied interface, output filename, filter, or tcpdump options.
+    # -U flushes the savefile pipe, while immediate mode also disables
+    # libpcap input batching so quiet interfaces deliver live records.
     args=['/usr/sbin/tcpdump' if pathlib.Path('/usr/sbin/tcpdump').is_file() else '/usr/bin/tcpdump',
-          '-n','-p','-U','-s',str(SNAPLEN),'-Z','nobody','-w','-','-i', tunnel if point=='tunnel' else i.host]
+          '-n','-p','--immediate-mode','-U','-s',str(SNAPLEN),'-Z','nobody','-w','-','-i', tunnel if point=='tunnel' else i.host]
     # Independent child deadline even if the worker is killed abruptly.
     args=['/usr/bin/timeout','--signal=INT','--kill-after=2s',str(duration+10)+'s',*args]
     if point=='tunnel':return ['ip','netns','exec',i.name,*args]

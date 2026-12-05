@@ -75,7 +75,8 @@ manager is installed for this feature; the package is optional everywhere.
    to remove its retained metadata. No file is written or exported by default.
 
 The capture engine is tcpdump/libpcap using non-promiscuous, fixed-interface,
-96-byte snapshot capture. It may read a short portion of payload into transient
+96-byte snapshot capture. Immediate-mode input and packet-buffered pipe output
+keep low-volume captures responsive. It may read a short portion of payload into transient
 memory as part of the snapshot, but OPL parses only fixed IP/transport headers;
 raw bytes are never displayed or persisted, and DNS names are not decoded. No
 packet payload, arbitrary capture interface or user-provided capture filter is

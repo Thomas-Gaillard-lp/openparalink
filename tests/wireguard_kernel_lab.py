@@ -226,7 +226,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             import vpn_apps_performance as performance
             from vpn_apps_measurements import session_token, verified as measurements_verified
             from vpn_apps_inspect import capture_command, Pcap, classify
-            import selectors, signal
+            import re, selectors, signal
             token=session_token(1)
             assert token and token.tunnel=='wg0' and measurements_verified(token)
             with patch.object(performance,'TARGET','10.77.0.1'):
@@ -235,7 +235,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             assert counters and counters['handshake_seen'] and counters['rx_bytes']>0 and counters['tx_bytes']>0
             assert set(counters)=={'handshake_seen','handshake_age_s','rx_bytes','tx_bytes'}
             # Capture the production fixed commands at the two actual boundaries.
-            captures={}
+            captures={}; readiness={}
             try:
                 for point in ('tunnel','veth'):
                     child=subprocess.Popen(capture_command(1,point,30,token.technology),
@@ -251,18 +251,41 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                                 if not chunk:break
                                 notes+=chunk
                         assert b'listening on' in notes,(point,notes)
+                        readiness[point]=notes
                 ping(i.name,'10.77.0.1')
                 ping(i.name,'10.77.0.1')
-                time.sleep(.5)
-                for child in captures.values():child.send_signal(signal.SIGINT)
-                for point,child in captures.items():
-                    data,err=child.communicate(timeout=6)
-                    rows=list(Pcap().feed(data))
-                    assert rows,(point,err)
+                # Wait for actual decoded records on BOTH pipes before stopping.
+                # A fixed sleep races libpcap buffering and runner scheduling.
+                def match(point,packet):
                     if point=='tunnel':
-                        assert any(row[2]['protocol']=='ICMP' for row in rows)
-                    else:
-                        assert any(classify(point,row[2],token.endpoint,i.peer_ip)=='Endpoint match (out)' for row in rows)
+                        return packet['protocol']=='ICMP' and '10.77.0.1' in (packet['src'],packet['dst'])
+                    return classify(point,packet,token.endpoint,i.peer_ip)=='Endpoint match (out)'
+                parsers={point:Pcap() for point in captures}
+                matched=set()
+                with selectors.DefaultSelector() as sel:
+                    for point,child in captures.items():
+                        sel.register(child.stdout,selectors.EVENT_READ,point)
+                    deadline=time.monotonic()+8
+                    while len(matched)<len(captures) and time.monotonic()<deadline:
+                        for key,_ in sel.select(.2):
+                            point=key.data
+                            chunk=os.read(key.fd,8192)
+                            if not chunk:
+                                sel.unregister(key.fileobj)
+                                continue
+                            for _,_,packet in parsers[point].feed(chunk):
+                                if match(point,packet):
+                                    matched.add(point)
+                        if not sel.get_map():break
+                # Stop and collect statistics even when a boundary failed.
+                for child in captures.values():
+                    if child.poll() is None:child.send_signal(signal.SIGINT)
+                diagnostics={}
+                for point,child in captures.items():
+                    _,err=child.communicate(timeout=6)
+                    diagnostics[point]=readiness[point]+err
+                    assert re.search(rb'[0-9]+ packets? dropped by kernel',diagnostics[point]),(point,diagnostics[point])
+                assert matched==set(captures),(matched,diagnostics)
             finally:
                 for child in captures.values():
                     if child.poll() is None:

@@ -134,6 +134,16 @@ class Inspection(unittest.TestCase):
             with self.assertRaises(ValueError):inspect.capture_command(slot,point)
         with self.assertRaises(ValueError):inspect.inspect(1,3600)
         with patch.object(inspect,'session_token',return_value=None),self.assertRaises(ValueError):inspect.inspect(1,30)
+    def test_live_capture_disables_input_and_output_batching(self):
+        for technology in ('openvpn','wireguard'):
+            for point in ('tunnel','veth'):
+                args=inspect.capture_command(1,point,30,technology)
+                self.assertIn('--immediate-mode',args)
+                self.assertIn('-U',args)
+                self.assertIn('-p',args)
+                self.assertEqual(args[args.index('-s')+1],'96')
+                self.assertEqual(args[args.index('-w')+1],'-')
+
     def test_invalid_guard_blocks_capture(self):
         with patch.object(inspect,'session_token',return_value=(1,2,3)),patch.object(inspect,'verified',return_value=False),patch.object(inspect.subprocess,'Popen') as launch:
             with self.assertRaises(ValueError):inspect.inspect(1,30)
