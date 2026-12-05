@@ -7,7 +7,7 @@ cd -- "$(dirname -- "$0")"
 # Take a root-owned snapshot before downloading dependencies or installing helpers.
 stage=$(mktemp -d /var/tmp/vpn-apps-install.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
-for file in vpn-apps-locations vpn-apps-monitor vpn-apps-firewall vpn-appsctl uninstall-root.sh vpn_apps_performance.py vpn_apps_instances.py vpn_apps_guard.py vpn_apps_host_guard.py vpn_apps_shutdown.py vpn_apps_security.py vpn_apps_inspect.py; do
+for file in vpn-apps-locations vpn-apps-monitor vpn-apps-firewall vpn-appsctl uninstall-root.sh vpn_apps_performance.py vpn_apps_instances.py vpn_apps_guard.py vpn_apps_host_guard.py vpn_apps_shutdown.py vpn_apps_security.py vpn_apps_inspect.py vpn_apps_backends.py vpn_apps_profiles.py vpn_apps_wireguard.py vpn_apps_wireguard_store.py vpn_apps_wireguard_runtime.py vpn_apps_wireguard_managed.py; do
  install -m 600 "$file" "$stage/$file"
 done
 cd -- "$stage"
@@ -18,6 +18,7 @@ exec 9>/run/vpn-apps-manager.lock
 flock -n 9 || { echo 'A VPN operation is running. Quit the manager and retry.'; exit 1; }
 for i in {1..8}; do
  ns=vpn-apps; [[ $i == 1 ]] || ns=vpn-apps-$i
+ if [[ -e /run/$ns-wg-state.json || -L /run/$ns-wg-state.json ]]; then echo "Disconnect connection $i before installation."; exit 1; fi
  if [[ -f /run/$ns.pid ]]; then
   read -r p < /run/$ns.pid
   if [[ $p =~ ^[0-9]+$ && -d /proc/$p ]]; then echo "Disconnect connection $i before installation."; exit 1; fi
@@ -65,6 +66,9 @@ install -D -o root -g root -m 644 vpn_apps_host_guard.py /usr/local/libexec/vpn_
 install -D -o root -g root -m 644 vpn_apps_shutdown.py /usr/local/libexec/vpn_apps_shutdown.py
 install -D -o root -g root -m 644 vpn_apps_security.py /usr/local/libexec/vpn_apps_security.py
 install -D -o root -g root -m 644 vpn_apps_inspect.py /usr/local/libexec/vpn_apps_inspect.py
+for module in vpn_apps_backends.py vpn_apps_profiles.py vpn_apps_wireguard.py vpn_apps_wireguard_store.py vpn_apps_wireguard_runtime.py vpn_apps_wireguard_managed.py; do
+ install -D -o root -g root -m 644 "$module" "/usr/local/libexec/$module"
+done
 install -D -o root -g root -m 755 vpn-apps-monitor /usr/local/libexec/vpn-apps-monitor
 install -D -o root -g root -m 755 vpn-apps-firewall /usr/local/libexec/vpn-apps-firewall
 install -D -o root -g root -m 755 vpn_apps_performance.py /usr/local/libexec/vpn-apps-performance

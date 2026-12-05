@@ -58,6 +58,13 @@ def transport(name):
     if isinstance(value,dict) and value.get('protocol') in ('tcp','udp') and type(value.get('port')) is int:
         return value
     return None
+def technology(name):
+    data=transport(name)
+    return data.get('technology','openvpn') if data else None
+
+def technology_label(name):
+    return 'WireGuard' if technology(name)=='wireguard' else 'OpenVPN'
+
 AUTOSTART=HOME/'.config/autostart/openparalink.desktop'
 def desktop_apps():
     return desktop_catalog([HOME/'.local/share/applications',pathlib.Path('/usr/local/share/applications'),pathlib.Path('/usr/share/applications')])
@@ -345,7 +352,7 @@ class Manager(QWidget):
         self.reconnect_button=self.button(h,'Reconnect selected',self.reconnect_selected)
         h.addStretch()
         overview.addStretch()
-        locations=page('Locations','Import Proton OpenVPN profiles and manage your available locations.')
+        locations=page('Locations','Import VPN profiles and manage your available locations.')
         loc=card(locations,'Manage locations','Select a location below to rename or remove it. Disconnect connections using that location before editing.')
         self.location_picker=Selector()
         self.location_picker.addItems(load_servers())
@@ -422,7 +429,7 @@ class Manager(QWidget):
         self.transport_label.setWordWrap(True)
         transport_card.addWidget(self.transport_label)
         h=row(transport_card)
-        self.button(h,'Change profile default',self.change_port)
+        self.port_edit_button=self.button(h,'Change profile default',self.change_port)
         h.addStretch()
         override=card(connection,'Selected connection port','The selected active tunnel uses its own effective port. To choose another port, disconnect it and use + Connection. Profile defaults are unchanged.')
         self.override_label=QLabel()
@@ -433,15 +440,19 @@ class Manager(QWidget):
         self.tune_label.setWordWrap(True)
         tune.addWidget(self.tune_label)
         h=row(tune)
-        self.button(h,'Edit tuning',self.edit_tuning)
-        self.button(h,'Restore defaults',self.reset_tuning)
+        self.tuning_edit_button=self.button(h,'Edit tuning',self.edit_tuning)
+        self.tuning_reset_button=self.button(h,'Restore defaults',self.reset_tuning)
         h.addStretch()
         auth=card(general,'Authentication','Administrator authorization uses a graphical sudo prompt.')
-        self.remember=QCheckBox('Remember Proton credentials in system keyring')
+        self.remember=QCheckBox('Remember OpenVPN credentials in system keyring')
         self.remember.setChecked(self.prefs.get('remember',False))
         auth.addWidget(self.remember)
         h=row(auth)
-        self.button(h,'Edit credentials',self.edit)
+        self.button(h,'Edit OpenVPN credentials',self.edit)
+        h.addStretch()
+        wg_auth=card(general,'WireGuard credentials','Each configuration contains its own private key and server details. Save it as a location; the key is stored in a private system file. No username or password is needed when connecting.')
+        h=row(wg_auth)
+        self.button(h,'Save WireGuard configuration',lambda:self.import_location(wireguard_only=True))
         h.addStretch()
         startup=card(general,'Desktop startup')
         self.autostart=QCheckBox('Start manager with KDE (no automatic VPN connection)')
@@ -549,10 +560,14 @@ class Manager(QWidget):
         sessions = self.sessions() if sessions is None else sessions
         session=sessions.get(self.slot)
         selected=transport(chosen)
+        editable=bool(selected and selected.get('technology')!='wireguard')
+        for button in (self.port_edit_button,self.tuning_edit_button,self.tuning_reset_button):
+            button.setEnabled(editable and not self.busy)
         self.sidebar_note.setText(f'SPLIT TUNNELING · {len(sessions)} ACTIVE')
         if selected:
             ports=', '.join(map(str,selected.get('ports',[]))) or 'unknown'
             self.transport_label.setText(f"{chosen}: {selected['protocol'].upper()} {selected['port']}\nPorts advertised in the imported profile: {ports}")
+            if not editable:self.transport_label.setText(f'{chosen}: destination port {selected["port"]} · fixed imported profile')
             tuning=selected.get('tuning',{})
             self.tune_label.setText(chosen+': '+(', '.join(f'{k}={v}' for k,v in tuning.items()) if tuning else 'Profile defaults'))
         else:
@@ -570,7 +585,7 @@ class Manager(QWidget):
             return
         name=self.serv.currentText()
         data=transport(name)
-        if not data:
+        if not data or data.get('technology')=='wireguard':
             return
         tune=data.get('tuning',{})
         d=QDialog(self)
@@ -611,6 +626,7 @@ class Manager(QWidget):
             QMessageBox.warning(self,'Connection tuning','Disconnect connections using this location first.')
             return
         name=self.serv.currentText()
+        if technology(name)=='wireguard':return
         if name and QMessageBox.question(self,'Restore defaults','Remove all tuning overrides for '+name+'?')==QMessageBox.StandardButton.Yes:
             self.work('Save tuning',lambda:self.sudo([HELPER,'set-tuning',name,'{}']))
     def change_port(self):
@@ -621,7 +637,7 @@ class Manager(QWidget):
             return
         name=self.serv.currentText()
         data=transport(name)
-        if not data:
+        if not data or data.get('technology')=='wireguard':
             return
         port,ok=QInputDialog.getInt(self,'VPN connection port',f"{name} — {data['protocol'].upper()} destination port (1–65535)",data['port'],1,65535,1)
         if not ok or port==data['port']:
@@ -629,8 +645,9 @@ class Manager(QWidget):
         if port not in data.get('ports',[]) and QMessageBox.question(self,'Unlisted port','This port was not advertised in the imported profile. It may not be supported by this server. Continue?')!=QMessageBox.StandardButton.Yes:
             return
         self.work('Change port',lambda:self.sudo([HELPER,'set-port',name,str(port)]))
-    def import_location(self):
-        path,_=QFileDialog.getOpenFileName(self,'Select Proton Linux TCP or UDP profile',str(HOME/'Downloads'),'OpenVPN (*.ovpn)')
+    def import_location(self,wireguard_only=False):
+        filters='WireGuard (*.conf)' if wireguard_only else 'VPN profiles (*.ovpn *.conf);;OpenVPN (*.ovpn);;WireGuard (*.conf)'
+        path,_=QFileDialog.getOpenFileName(self,'Select VPN configuration',str(HOME/'Downloads'),filters)
         if not path:
             return
         name,ok=QInputDialog.getText(self,'New VPN location','Location name (letters, digits, hyphens, underscores)')
@@ -641,6 +658,9 @@ class Manager(QWidget):
                 raw=f.read(100001)
             if len(raw)>100000:
                 raise ValueError('Profile too large')
+            if wireguard_only:
+                from vpn_apps_wireguard import parse
+                parse(raw)
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Import',str(e))
             return
@@ -787,7 +807,8 @@ class Manager(QWidget):
         def update():
             data=transport(name.currentText())
             port.setValue(data['port'])
-            hint.setText(data['protocol'].upper()+' · advertised ports: '+', '.join(map(str,data.get('ports',[]))))
+            port.setEnabled(data.get('technology')!='wireguard')
+            hint.setText('VPN type: '+technology_label(name.currentText())+'\n'+data['protocol'].upper()+' · advertised ports: '+', '.join(map(str,data.get('ports',[]))))
         name.currentTextChanged.connect(update)
         update()
         actions=QHBoxLayout()
@@ -827,13 +848,13 @@ class Manager(QWidget):
         if target not in load_servers():
             r.reset()
             return
-        if not self.remember.isChecked():
+        if technology(target)!='wireguard' and not self.remember.isChecked():
             r.reset()
             self.notify(f'VPN #{slot}: reconnect needed','Automatic retry requires saved keyring credentials. Connect manually.')
             return
         self.retry_slot=slot
         def action():
-            creds=self.wallet_read()
+            creds=None if technology(target)=='wireguard' else self.wallet_read()
             return self.start(target,creds,slot,port=self.recovery_ports.get(slot))
         self.work('Retry connection '+str(slot),action)
     def button(self,row,name,fn,role='secondary'):
@@ -947,6 +968,9 @@ class Manager(QWidget):
         if server not in load_servers():
             return
         self.connect_request=(server,slot,port,new)
+        if technology(server)=='wireguard':
+            self.work('Connect',lambda:self.start(server,None,slot,port,new=new))
+            return
         remember=self.remember.isChecked()
         if remember:
             def load():
@@ -988,6 +1012,8 @@ class Manager(QWidget):
             candidates=available_slots(self.sessions(),{i for i in SLOTS if slot_reserved(i)},
                                        {i for i,r in self.recoveries.items() if r.due is not None})
             if candidates:cmd.append('--reconcile-idle='+','.join(map(str,candidates)))
+        if technology(server)=='wireguard':
+            return self.sudo(cmd,slot=slot)
         return self.sudo(cmd,('%s\n%s\n'%creds).encode(),slot=slot)
     def disconnect(self):
         if self.busy or not (slot_reserved(self.slot) or self.pid() or self.recoveries[self.slot].due is not None):
@@ -1369,7 +1395,7 @@ class Manager(QWidget):
             return
         sessions = self.sessions() if sessions is None else sessions
         slots=[str(i) for i,d in sessions.items() if d['server']==name]
-        self.location_summary.setText(f'{data["protocol"].upper()} {data["port"]} · Profile default | '+('Initialized in slot(s) '+', '.join(slots) if slots else 'Not connected'))
+        self.location_summary.setText(f'VPN type: {technology_label(name)}\n{data["protocol"].upper()} {data["port"]} · Profile default | '+('Initialized in slot(s) '+', '.join(slots) if slots else 'Not connected'))
     def update_app_observations(self,sessions,sidebar):
         paths=self.apps.paths()
         key=(tuple(paths),tuple((i,d['identity']) for i,d in sessions.items()),tuple(sidebar))

@@ -1,6 +1,6 @@
-# WireGuard development — v2.8, package 1
+# WireGuard development — v2.8, packages 1–3
 
-Status: development foundation only. WireGuard is **not an enabled connection backend** in this package. The released v2.7.2 OpenVPN controller, GUI, firewall rules, recovery, version metadata and active registry are unchanged. Do not publish a v2.8 release or install a development RPM as if it supported WireGuard.
+Status: package 3 integrates the WireGuard backend into the development controller and GUI. Production qualification is still pending. The released version remains v2.7.2; do not publish a v2.8 release until package 5. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
 
 ## Profile and backend contract
 
@@ -95,3 +95,51 @@ direct path blocking, IPv6 failure, default-route loss, endpoint mismatch and
 cleanup. The real fixture must pass on a privileged CI runner; mock tests
 cannot establish kernel isolation. Mixed OpenVPN/WireGuard operation and
 crash recovery remain later-package gates.
+
+
+## Package 3 — shared connection workflow (development)
+
+- Locations accepts OpenVPN .ovpn and WireGuard .conf files; type is detected
+  from validated contents, not the file extension. Existing OpenVPN profiles
+  and KWallet/Secret Service entries remain compatible without migration.
+- Settings → General retains the OpenVPN remember/edit controls and adds a
+  WireGuard configuration save action linked to the same location importer.
+  WireGuard uses a distinct private key/configuration per location, rather
+  than a reusable username/password. The canonical configuration is stored
+  root-only (0700 directory / 0600 file); public location metadata contains
+  no keys. Imported files on the user's disk are not altered or deleted.
+  Rename and removal are serialized with connection operations. Removal
+  retains a root-only backup under the existing profile-retention policy;
+  explicit profile purge during uninstall removes stored configuration.
+- Protocol type is displayed in the Locations summary and Overview's
+  + Connection dialog. No extra protocol selector or alternate launch path
+  is exposed. A WireGuard profile uses its fixed imported UDP endpoint;
+  OpenVPN-only port overrides and tuning are disabled for it.
+- The production controller now dispatches by stored location type under the
+  existing global mutation lock. A managed WireGuard application namespace
+  uses the normal vpn-apps slot name; its separate transport namespace is
+  opl-wg-tx-N. A root sleep lifetime anchor is used solely for shared session
+  identity, never as proof of connectivity. Health uses the existing
+  non-root application probes plus structurally verified independent guards.
+- Reconnect preserves the application namespace and resident processes.
+  Disconnect lowers the data plane first, drains workers, terminates the
+  verified anchor and closes only scoped non-root applications before
+  deleting owned resources. A root-only ownership record reserves incomplete
+  slots. A persistent marker enables existing idle reclamation after reboot.
+  Ambiguous or interrupted operations retain isolation rather than deleting
+  unverified objects; retry cleanup or use a planned reboot if needed.
+- Existing firewalld policy integration allows the imported UDP endpoint
+  and uses the same slot-specific zone. Other host firewalls remain
+  authoritative. WireGuard requires optional wireguard-tools and kernel
+  support. IPv6 remains intentionally disabled.
+- Security counters include both namespace output guards; packet inspection
+  and detailed performance metrics for WireGuard are deliberately deferred
+  to package 4. Mixed-provider live tests, firewall reload, network changes,
+  desktop DNS boundaries, crash/upgrade/uninstall matrix and package
+  qualification are still release gates.
+
+The existing privileged WireGuard lab additionally tests managed connect,
+same-slot reconnect with a resident application, guard failure, scoped
+disconnect and preservation of a separate reserved namespace. It uses
+disposable keys and no external VPN provider. Package 3 also adds a root-only
+mixed-profile storage lifecycle test and Qt shared-workflow smoke assertions.

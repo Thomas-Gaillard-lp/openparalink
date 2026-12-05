@@ -44,6 +44,13 @@ def identity(pid):
 def current(pid, ident):
     """Ensure that this worker still belongs to the active OpenVPN process."""
     try:
+        session=_public_json(RUN/(NS+'-session.json'))
+        if session.get('technology')=='wireguard':
+            from vpn_apps_wireguard_managed import anchor_current
+            return anchor_current(SLOT,pid,ident[0])
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    try:
         return (
             int((RUN / (NS + '.pid')).read_text()) == pid
             and identity(pid) == ident
@@ -118,6 +125,13 @@ def probe(account):
 
 
 def guard_verified():
+    try:
+        session=_public_json(RUN/(NS+'-session.json'))
+        if session.get('technology')=='wireguard':
+            from vpn_apps_wireguard_managed import verified
+            return verified(SLOT,session)
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
     return (verify_session_guard(NS, RUN / (NS + '-session.json'))
             and verify_host_guard(SLOT, RUN / (NS + '-session.json'), RUN))
 

@@ -83,6 +83,24 @@ def command(*args):
                           check=True, env=ENV).stdout
 
 
+def wireguard_namespace_sample(app_text, transport_text, instance, endpoint):
+    from vpn_apps_backends import Endpoint, Technology
+    from vpn_apps_wireguard_runtime import app_rules, transport_rules, normalize
+    e=Endpoint(Technology.WIREGUARD,endpoint[1],endpoint[0],endpoint[2])
+    if (normalize(app_text)!=normalize(app_rules()) or
+            normalize(transport_text)!=normalize(transport_rules(instance,e))):
+        return False,None
+    try:
+        drops=[]
+        for text in (app_text,transport_text):
+            output=text.split('chain output {',1)[1].split('}',1)[0]
+            drops.append(count(next(line for line in output.splitlines()
+                                    if line.strip().endswith('drop') and 'counter' in line)))
+        return True,tuple(map(sum,zip(*drops)))
+    except (ValueError,IndexError,StopIteration):
+        return True,None
+
+
 def sample(slot, session, run=RUN):
     """Independently verify and read both guards. No traffic is generated."""
     from vpn_apps_guard import session_endpoint
@@ -97,8 +115,15 @@ def sample(slot, session, run=RUN):
     except (OSError, ValueError, TypeError, KeyError):
         return data
     try:
-        text = command('ip', 'netns', 'exec', instance.name, 'nft', '-n', 'list', 'chain', 'inet', 'vpn_guard', 'output')
-        data['namespace_ok'], data['counters']['namespace_blocked'] = namespace_sample(text, endpoint, pwd.getpwnam('nm-openvpn').pw_uid)
+        if session.get('technology')=='wireguard':
+            from vpn_apps_wireguard_managed import verified
+            if verified(slot,session):
+                app_text=command('ip','netns','exec',instance.name,'nft','-y','list','table','inet','vpn_guard')
+                tx_text=command('ip','netns','exec',f'opl-wg-tx-{slot}','nft','-y','list','table','inet','vpn_guard')
+                data['namespace_ok'],data['counters']['namespace_blocked']=wireguard_namespace_sample(app_text,tx_text,instance,endpoint)
+        else:
+            text = command('ip', 'netns', 'exec', instance.name, 'nft', '-n', 'list', 'chain', 'inet', 'vpn_guard', 'output')
+            data['namespace_ok'], data['counters']['namespace_blocked'] = namespace_sample(text, endpoint, pwd.getpwnam('nm-openvpn').pw_uid)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         pass
     try:

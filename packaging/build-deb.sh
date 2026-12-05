@@ -16,7 +16,7 @@ Section: net
 Priority: optional
 Depends: python3 (>= 3.11), python3-pyqt6, openvpn (>= 2.6), network-manager, nftables, iproute2, iputils-ping, curl, ca-certificates, sudo, util-linux, passwd, bash, coreutils, grep, sed, procps, libsecret-tools
 Recommends: gnome-keyring
-Suggests: firewalld, ufw, tcpdump
+Suggests: wireguard-tools, firewalld, ufw, tcpdump
 Conflicts: vpn-applications
 Description: Open-source parallel VPN manager for Linux
  Run multiple independent OpenVPN tunnels and launch applications inside

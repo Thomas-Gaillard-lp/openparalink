@@ -8,7 +8,7 @@ if [[ -e /usr/local/sbin/vpn-appsctl ]]; then
 fi
 for i in {1..8}; do
  ns=vpn-apps; [[ $i == 1 ]] || ns=vpn-apps-$i
- if [[ -e /run/$ns.pid || -e /run/$ns-close-pending ]]; then
+ if [[ -e /run/$ns.pid || -e /run/$ns-close-pending || -e /run/$ns-wg-state.json || -L /run/$ns-wg-state.json ]]; then
   echo "Disconnect or clean up $ns and quit the manager before upgrading." >&2; exit 1
  fi
  if [[ -e /run/netns/$ns ]]; then

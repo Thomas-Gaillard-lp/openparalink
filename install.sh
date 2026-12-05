@@ -22,6 +22,7 @@ install -Dm644 vpn_apps_instances.py "$HOME/.local/bin/vpn_apps_instances.py"
 install -Dm644 vpn_apps_report.py "$HOME/.local/bin/vpn_apps_report.py"
 install -Dm644 vpn_apps_status.py "$HOME/.local/bin/vpn_apps_status.py"
 install -Dm644 vpn_apps_recovery.py "$HOME/.local/bin/vpn_apps_recovery.py"
+for module in vpn_apps_backends.py vpn_apps_wireguard.py; do install -Dm644 "$module" "$HOME/.local/bin/$module"; done
 install -Dm755 manager.py "$HOME/.local/bin/openparalink"
 install -Dm755 askpass.py "$HOME/.local/bin/openparalink-askpass"
 install -Dm755 uninstall.sh "$HOME/.local/bin/openparalink-uninstall"

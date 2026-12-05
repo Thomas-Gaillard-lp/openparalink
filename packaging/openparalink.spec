@@ -11,7 +11,7 @@ Requires:       python3 >= 3.11
 Requires:       python3-pyqt6 openvpn >= 2.6 NetworkManager NetworkManager-openvpn
 Requires:       nftables iproute iputils curl ca-certificates sudo util-linux shadow-utils kf6-kwallet kdialog polkit libsecret
 Requires:       bash coreutils grep sed procps-ng
-Suggests:       firewalld tcpdump
+Suggests:       firewalld tcpdump wireguard-tools
 %description
 Graphical management of multiple independent OpenVPN network namespaces.
 Development beta; not affiliated with Proton.

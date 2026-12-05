@@ -27,6 +27,25 @@ with tempfile.TemporaryDirectory() as home:
             app.processEvents()
         assert window.pages.count() == 7
         assert window.nav_group.button(6).text() == 'Security'
+        # Locations share the same selector and saved credentials remain separate.
+        mixed={'Legacy':'8.8.8.8','Native':dict(address='8.8.4.4',protocol='udp',port=51820,ports=[51820],technology='wireguard')}
+        with patch.object(manager,'load_endpoints',return_value=mixed):
+            window.location_picker.addItems(list(mixed))
+            window.location_picker.setCurrentText('Native')
+            window.update_location_summary()
+            assert 'VPN type: WireGuard' in window.location_summary.text()
+            window.location_picker.setCurrentText('Legacy')
+            window.update_location_summary()
+            assert 'VPN type: OpenVPN' in window.location_summary.text()
+            assert window.remember.text()=='Remember OpenVPN credentials in system keyring'
+            assert any(b.text()=='Save WireGuard configuration' for b in window.buttons)
+            with patch.object(window,'work') as work, patch.object(window,'wallet_read') as wallet, patch.object(window,'start') as start:
+                window.connect('Native',2,51820,new=True)
+                work.call_args.args[1]()
+                start.assert_called_once_with('Native',None,2,51820,new=True)
+                wallet.assert_not_called()
+            window.location_picker.clear()
+
         # Missing samples must never be shown as zero, and actual observation
         # warnings are separate from routine blocked packets.
         import time

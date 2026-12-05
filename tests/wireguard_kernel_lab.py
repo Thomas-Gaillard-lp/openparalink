@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 from unittest.mock import patch
 
 from vpn_apps_wireguard import parse
@@ -198,6 +199,74 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         ping(r.app, '10.77.0.1')
         print('DNS, host ingress, IPv6, tunnel route loss and endpoint mismatch verified', flush=True)
     clean()
+    # Exercise the production managed lifecycle, standard slot names and root
+    # session anchor in exactly the same isolated gateway. No desktop daemon
+    # or real firewall service is contacted by this fixture.
+    from vpn_apps_wireguard_managed import connect, disconnect, read_state, verified
+    from vpn_apps_instances import Instance, session_report, slot_reserved
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch('vpn_apps_wireguard_managed.PERSIST',Path(tmp)), \
+            patch('vpn_apps_wireguard_managed.profile_for',return_value=p), \
+            patch('vpn_apps_wireguard_managed.shutil_which',return_value=None), \
+            patch('vpn_apps_wireguard_managed.finish_monitor'):
+        other='vpn-apps-2'
+        command('ip','netns','add',other)
+        original=Path('/run/netns',other).stat().st_ino
+        resident=None
+        try:
+            connect(1,'Lab',PORT,'start-new',65534)
+            i=Instance(1)
+            before=read_state(1)
+            session_data=session_report(1)
+            assert slot_reserved(1) and session_data['technology']=='wireguard'
+            assert verified(1,session_data)
+            ping(i.name,'10.77.0.1')
+            assert 'nameserver 10.77.0.1' in ns(i.name,'cat','/etc/resolv.conf')
+            assert 'hosts: files dns' in ns(i.name,'cat','/etc/nsswitch.conf')
+            # Attempt a second new connection in an occupied slot.
+            try:
+                connect(1,'Lab',PORT,'start-new',65534)
+                raise AssertionError('Occupied slot was accepted')
+            except RuntimeFailure:
+                pass
+            resident=subprocess.Popen(['ip','netns','exec',i.name,'python3','-c',
+                'import os; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execl("/usr/bin/sleep","sleep","120")'],
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            for _ in range(50):
+                if resident.poll() is not None:
+                    raise AssertionError('Resident application exited')
+                if Path(f'/proc/{resident.pid}').stat().st_uid==65534:
+                    break
+                time.sleep(.02)
+            else:
+                raise AssertionError('Resident application did not drop privileges')
+            connect(1,'Lab',PORT,'start',65534)
+            assert resident.poll() is None
+            after=read_state(1)
+            assert before['owned']==after['owned']
+            assert before['pid']!=after['pid']
+            assert verified(1,session_report(1))
+            ping(i.name,'10.77.0.1')
+            ip(i.name,'link','set','wg0','down')
+            assert not verified(1)
+            ping(i.name,'10.77.0.1',False)
+            disconnect(1)
+            assert resident.wait(timeout=5)!=0
+            assert not slot_reserved(1)
+            assert not Path('/run/netns',i.name).exists()
+            assert not Path('/etc/netns',i.name).exists()
+            assert not Path('/run/netns','opl-wg-tx-1').exists()
+            assert not (Path(tmp)/(i.name+'-owned')).exists()
+            assert Path('/run/netns',other).stat().st_ino==original
+            clean()
+            print('Managed connect, same-slot reconnect, guard failure and disconnect verified',flush=True)
+        finally:
+            if resident is not None and resident.poll() is None:
+                resident.terminate()
+                resident.wait(timeout=5)
+            if slot_reserved(1):
+                disconnect(1,close=False)
+            command('ip','netns','del',other)
     print('WireGuard kernel lab completed', flush=True)
 
 

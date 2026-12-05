@@ -66,7 +66,12 @@ case "${1:-}" in
  start|start-new|firewall-plan|stop|stop-all|cleanup-all|reclaim-idle|log|import|health|rename|remove|diagnostics|launch|launch-for|close-launch|set-port|set-tuning|performance|inspect) ;;
  *) echo 'Usage: vpn-appsctl [--slot N] start LOCATION | start-new LOCATION [PORT] [--reconcile-idle=SLOTS] | firewall-plan LOCATION [PORT] | stop [--reclaim] | stop-all [--reclaim] | reclaim-idle | log | import | rename OLD NEW | remove LOCATION | health | diagnostics | launch PATH ENV... | launch-for LOCATION PATH ENV... | close-launch ID'; exit 2;;
 esac
+if [[ $1 == log && -e /run/$ns-wg-state.json ]]; then echo 'Connection status is available in Diagnostics.'; exit; fi
 if [[ $1 == log ]]; then if [[ -f "$logfile" ]]; then tail -n 80 "$logfile"; else echo 'No VPN session yet.'; fi; exit; fi
+if [[ ( $1 == performance || $1 == inspect ) && ( -e /run/$ns-wg-state.json || -L /run/$ns-wg-state.json ) ]]; then
+ echo "Detailed measurements for this connection are not enabled in this development build."
+ exit 1
+fi
 if [[ $1 == performance ]]; then
  [[ $# == 1 ]] || exit 2
  exec /usr/local/libexec/vpn-apps-performance
@@ -124,7 +129,23 @@ stop() {
   rm -f "$pidfile"
  fi
 }
-if [[ $1 != stop-all && $1 != cleanup-all && $1 != reclaim-idle && $1 != firewall-plan && -e /run/netns/$ns ]] && ! owned_namespace "$ns"; then echo 'Namespace name already in use; refusing to alter it.'; exit 1; fi
+wg_state=/run/$ns-wg-state.json
+wg_control() { /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_wireguard_managed.py "$@"; }
+# Authenticated controller dispatch, under the same global mutation lock.
+# Never allow a legacy command to mutate a reserved WireGuard slot.
+if [[ -e $wg_state || -L $wg_state ]]; then
+ case "$1" in
+  stop) wg_control stop "$slot"; exit;;
+  start|start-new)
+   [[ $# -ge 2 && $# -le 3 && ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || exit 2
+   endpoint=$(/usr/local/libexec/vpn-apps-locations endpoint "$2")
+   read -r remote protocol port technology <<< "$endpoint"
+   [[ $technology == wireguard ]] || { echo 'Connection slot occupied'; exit 1; }
+   [[ $# != 3 ]] || port=$3
+   wg_control start "$slot" "$2" "$port" "$1" "${SUDO_UID:-0}"; exit;;
+ esac
+fi
+if [[ ! -e $wg_state && ! -L $wg_state && $1 != stop-all && $1 != cleanup-all && $1 != reclaim-idle && $1 != firewall-plan && -e /run/netns/$ns ]] && ! owned_namespace "$ns"; then echo 'Namespace name already in use; refusing to alter it.'; exit 1; fi
 # Only explicit disconnect commands close resident applications. Internal stop()
 # used by startup and recovery must leave them isolated and alive.
 close_apps() {
@@ -231,6 +252,7 @@ lock_slot_workers() {
 reclaim_idle() (
  local number=$1 mode=${2:-idle} name host_name remaining pair lock_result
  name=$(slot_name "$number"); host_name=vpn-host; [[ $number == 1 ]] || host_name=vpn-host-$number
+ [[ ! -e /run/$name-wg-state.json && ! -L /run/$name-wg-state.json ]] || return 0
  [[ ! -e /run/$name.pid && ! -L /run/$name.pid ]] || return 0
  # Only explicit disconnect/quit may complete an interrupted teardown.
  [[ $mode == retry || ( ! -e /run/$name-close-pending && ! -L /run/$name-close-pending ) ]] || return 0
@@ -277,6 +299,11 @@ fi
 if [[ $1 == stop-all || $1 == cleanup-all ]]; then
  for i in {1..8}; do
   ns=$(slot_name "$i"); pidfile=/run/$ns.pid
+  if [[ -e /run/$ns-wg-state.json || -L /run/$ns-wg-state.json ]]; then
+   op=stop; [[ $1 != cleanup-all ]] || op=cleanup
+   if ! wg_control "$op" "$i"; then close_failed=1; break; fi
+   continue
+  fi
   if ! owned_namespace "$ns"; then
    # Never claim successful global shutdown if a recorded namespace is inaccessible.
    # A previous cleanup may have deleted the namespace before removing its
@@ -328,7 +355,7 @@ fi
 if [[ $1 == rename || $1 == remove || $1 == set-port || $1 == set-tuning ]]; then
  for i in {1..8}; do
   other=$(slot_name "$i")
-  if [[ -e /run/$other.pid ]]; then
+  if [[ -e /run/$other.pid || -e /run/$other-wg-state.json || -L /run/$other-wg-state.json ]]; then
    /usr/bin/python3 -Es - "/run/$other-session.json" "$2" <<'PY_EDIT' || { echo 'Disconnect all connections using this location before editing it.'; exit 1; }
 import json,sys
 try: d=json.load(open(sys.argv[1]))
@@ -346,7 +373,13 @@ if [[ $1 == diagnostics ]]; then
  ip -n "$ns" -br addr || true
  ip -n "$ns" -4 route || true
  echo '=== Transport safety (read-only) ==='
- if userspace_tun "$ns"; then
+ if [[ -e $wg_state ]]; then
+  if wg_control verify "$slot" ""; then echo 'VPN data channel and guards: verified'; else echo 'VPN data channel: not verified'; fi
+  echo '=== Transport namespace ==='
+  ip -n "opl-wg-tx-$slot" -br addr || true
+  ip -n "opl-wg-tx-$slot" -4 route || true
+  ip netns exec "opl-wg-tx-$slot" nft list table inet vpn_guard || true
+ elif userspace_tun "$ns"; then
   echo 'VPN data channel: userspace TUN (DCO disabled)'
  else
   echo 'VPN data channel: not verified (inactive or unexpected interface)'
@@ -356,7 +389,9 @@ if [[ $1 == diagnostics ]]; then
  echo '=== Namespace guard ===' 
  ip netns exec "$ns" nft list table inet vpn_guard || true
  echo '=== Security inspection (read-only; not a leak test) ==='
- if [[ -f $sessionfile ]] && ip netns exec "$ns" nft -n list chain inet vpn_guard output |
+ if [[ -e $wg_state ]]; then
+  if wg_control verify "$slot" ""; then echo 'Expected output guards: verified'; else echo 'Expected output guards: not verified'; fi
+ elif [[ -f $sessionfile ]] && ip netns exec "$ns" nft -n list chain inet vpn_guard output |
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)"; then
   echo 'Expected output guard: verified'
  else
@@ -369,7 +404,9 @@ if [[ $1 == diagnostics ]]; then
  echo 'Output guard policy (expected drop; inspect permitted interfaces and endpoint above):'
  ip netns exec "$ns" nft list chain inet vpn_guard output || true
  echo '=== Host-side guard ==='
- if /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py verify "$slot" "$sessionfile"; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
+ if [[ -e $wg_state ]]; then
+  if wg_control verify "$slot" ""; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
+ elif /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py verify "$slot" "$sessionfile"; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
  echo '=== Forwarding and firewall ===' 
  sysctl net.ipv4.ip_forward
  if command -v firewall-cmd >/dev/null; then
@@ -393,12 +430,12 @@ fi
 if [[ $1 == import ]]; then exec /usr/local/libexec/vpn-apps-locations import; fi
 if [[ $1 == health ]]; then
  [[ -f $pidfile ]] || { echo 'Connect first.'; exit 1; }
- ip -n "$ns" link show tun0 >/dev/null
+ if [[ -e $wg_state ]]; then wg_control verify "$slot" ""; else ip -n "$ns" link show tun0 >/dev/null; fi
  exec /usr/local/libexec/vpn-apps-monitor --check "${SUDO_UID:-0}"
 fi
 if [[ $1 == close-launch ]]; then
  [[ $# == 2 && ${2:-} =~ ^[0-9a-f]{32}$ && ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_UID:-0} != 0 ]] || { echo 'Invalid application close request'; exit 2; }
- owned_namespace "$ns" || { echo 'Managed namespace unavailable'; exit 1; }
+ if [[ -e $wg_state ]]; then wg_control verify-owner "$slot"; else owned_namespace "$ns" || { echo 'Managed namespace unavailable'; exit 1; }; fi
  [[ ! -e /run/"$ns"-close-pending ]] || { echo 'Disconnect is incomplete; finish it first.'; exit 1; }
  ip netns exec "$ns" nft list chain inet vpn_guard output >/dev/null || { echo 'Cannot verify managed namespace guard'; exit 1; }
  exec /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_instances.py close-launch "$ns" "$2" "$SUDO_UID"
@@ -427,6 +464,9 @@ if [[ $1 == launch || $1 == launch-for ]]; then
    *) echo 'Unsupported application environment variable.'; exit 1;;
   esac
  done
+ if [[ -e $wg_state ]]; then
+  wg_control verify "$slot" "$expected" || exit 1
+ else
  [[ -f $pidfile ]] && read -r p < "$pidfile" && [[ $p =~ ^[0-9]+$ && -e /proc/$p/ns/net ]] || { echo 'Connect first.'; exit 1; }
  [[ $(readlink /proc/$p/exe) == /usr/sbin/openvpn || $(readlink /proc/$p/exe) == /usr/bin/openvpn ]] || { echo 'Unexpected VPN process.'; exit 1; }
  [[ $(stat -Lc %i /proc/$p/ns/net) == $(stat -Lc %i /run/netns/$ns) ]] || { echo 'Unexpected VPN namespace.'; exit 1; }
@@ -454,6 +494,7 @@ PY_CHECK
  ip netns exec "$ns" nft -n list chain inet vpn_guard output |
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)" || exit 1
  /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py verify "$slot" "$sessionfile" || exit 1
+ fi
  # Tracked launch: root records a verified session before allowing application
  # execution. The session supervisor and all applications run as the sudo caller.
  if [[ -n $launch_token ]]; then
@@ -475,7 +516,7 @@ if [[ $1 == start-new ]]; then
  fi
 fi
 endpoint=$(/usr/local/libexec/vpn-apps-locations endpoint "$2")
-read -r remote protocol port <<< "$endpoint"
+read -r remote protocol port technology <<< "$endpoint"
 if [[ $# == 3 ]]; then
  [[ $3 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$3 <= 65535 )) || { echo 'Invalid connection port override'; exit 2; }
  port=$3
@@ -488,6 +529,13 @@ if [[ $1 == firewall-plan ]]; then
  printf 'UFW (only if active, after administrator review): sudo ufw route allow in on %s from %s to %s port %s proto %s\n' "$host" "$peerip" "$remote" "$port" "$protocol"
  printf 'Existing forward policy must permit this route and its established return traffic. IPv4 forwarding must already be enabled on non-firewalld hosts. See docs/FIREWALL.md.\n'
  exit 0
+fi
+if [[ $technology == wireguard ]]; then
+ if [[ $1 == start-new ]]; then
+  for i in "${reconcile[@]}"; do reclaim_idle "$i" || exit 1; done
+ fi
+ wg_control start "$slot" "$2" "$port" "$1" "${SUDO_UID:-0}"
+ exit
 fi
 active_types=$(nmcli -t -f TYPE connection show --active) || { echo 'NetworkManager is unavailable.'; exit 1; }
 if grep -Eqx 'vpn|wireguard' <<< "$active_types"; then echo 'Disconnect global VPN first'; exit 1; fi

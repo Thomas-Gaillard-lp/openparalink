@@ -60,6 +60,8 @@ def session_report(slot,run=pathlib.Path('/run'),proc=pathlib.Path('/proc'),now=
             return None
         if d['protocol'] not in ('tcp','udp') or type(d['port']) is not int or not 1<=d['port']<=65535:
             return None
+        if d.get('technology','openvpn') not in ('openvpn','wireguard') or (d.get('technology')=='wireguard' and d['protocol']!='udp'):
+            return None
         denied=False
         try:
             if int(i.pidfile(run).read_text())!=pid:
@@ -104,7 +106,7 @@ def closing_slot(slot,run=pathlib.Path('/run')):
 def slot_reserved(slot,run=pathlib.Path('/run')):
     """A PID marker, even if unreadable/unverified, must not be reused by Add."""
     i=Instance(slot)
-    for path in (i.pidfile(run),run/(i.name+'-close-pending')):
+    for path in (i.pidfile(run),run/(i.name+'-close-pending'),run/(i.name+'-wg-state.json')):
         try:
             path.lstat()
             return True
@@ -232,7 +234,11 @@ def close_namespace_apps(name, *, grace=10, force=3, journal=None, run=pathlib.P
     key=lambda st:(st.st_dev,st.st_ino)
     if key(expected)==key(host):
         raise RuntimeError('Refusing to signal host namespace processes')
-    excluded={0,pwd.getpwnam('nm-openvpn').pw_uid}
+    excluded={0}
+    try:
+        excluded.add(pwd.getpwnam('nm-openvpn').pw_uid)
+    except KeyError:
+        pass
     sent=set()
     def scan(sig):
         if key(ns.stat())!=key(expected):
