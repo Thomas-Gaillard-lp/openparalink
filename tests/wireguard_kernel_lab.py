@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Invoked exclusively by wireguard-lab.sh inside a disposable gateway."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -221,6 +222,54 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             assert slot_reserved(1) and session_data['technology']=='wireguard'
             assert verified(1,session_data)
             ping(i.name,'10.77.0.1')
+            # Real managed measurement paths, not only the experimental lab.
+            import vpn_apps_performance as performance
+            from vpn_apps_measurements import session_token, verified as measurements_verified
+            from vpn_apps_inspect import capture_command, Pcap, classify
+            import selectors, signal
+            token=session_token(1)
+            assert token and token.tunnel=='wg0' and measurements_verified(token)
+            with patch.object(performance,'TARGET','10.77.0.1'):
+                assert performance.ping(True,token.tunnel)['status']=='reply'
+            counters=performance.peer_metrics(i.name)
+            assert counters and counters['handshake_seen'] and counters['rx_bytes']>0 and counters['tx_bytes']>0
+            assert set(counters)=={'handshake_seen','handshake_age_s','rx_bytes','tx_bytes'}
+            # Capture the production fixed commands at the two actual boundaries.
+            captures={}
+            try:
+                for point in ('tunnel','veth'):
+                    child=subprocess.Popen(capture_command(1,point,30,token.technology),
+                        stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+                    captures[point]=child
+                    with selectors.DefaultSelector() as sel:
+                        sel.register(child.stderr,selectors.EVENT_READ)
+                        deadline=time.monotonic()+5
+                        notes=b''
+                        while b'listening on' not in notes and time.monotonic()<deadline:
+                            if sel.select(.2):
+                                chunk=os.read(child.stderr.fileno(),4096)
+                                if not chunk:break
+                                notes+=chunk
+                        assert b'listening on' in notes,(point,notes)
+                ping(i.name,'10.77.0.1')
+                ping(i.name,'10.77.0.1')
+                time.sleep(.5)
+                for child in captures.values():child.send_signal(signal.SIGINT)
+                for point,child in captures.items():
+                    data,err=child.communicate(timeout=6)
+                    rows=list(Pcap().feed(data))
+                    assert rows,(point,err)
+                    if point=='tunnel':
+                        assert any(row[2]['protocol']=='ICMP' for row in rows)
+                    else:
+                        assert any(classify(point,row[2],token.endpoint,i.peer_ip)=='Endpoint match (out)' for row in rows)
+            finally:
+                for child in captures.values():
+                    if child.poll() is None:
+                        child.terminate()
+                        try:child.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:child.kill();child.communicate()
+            print('Managed latency probe, key-free peer metrics and actual capture boundaries verified',flush=True)
             assert 'nameserver 10.77.0.1' in ns(i.name,'cat','/etc/resolv.conf')
             assert 'hosts: files dns' in ns(i.name,'cat','/etc/nsswitch.conf')
             # Attempt a second new connection in an occupied slot.
@@ -245,10 +294,12 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             after=read_state(1)
             assert before['owned']==after['owned']
             assert before['pid']!=after['pid']
+            assert session_token(1)!=token and not measurements_verified(token)
             assert verified(1,session_report(1))
             ping(i.name,'10.77.0.1')
             ip(i.name,'link','set','wg0','down')
             assert not verified(1)
+            assert not measurements_verified(session_token(1))
             ping(i.name,'10.77.0.1',False)
             disconnect(1)
             assert resident.wait(timeout=5)!=0

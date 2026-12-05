@@ -15,6 +15,14 @@ class ReportTests(unittest.TestCase):
         for value in ('secret', '203.0.113.1', '/home/', '1000'):
             self.assertNotIn(value, result)
 
+    def test_dual_namespace_summary_uses_only_fixed_phrases(self):
+        raw='VPN data channel and guards: verified\nExpected output guards: verified\nHost-side Kill Switch verified\npeer public key=secret\n'
+        result=safe_summary('Diagnostics',raw)
+        self.assertIn('VPN data channel: verified',result)
+        self.assertIn('Firewall guard: verified',result)
+        self.assertIn('Host-side firewall guard: verified',result)
+        self.assertNotIn('secret',result)
+        self.assertIn('Firewall guard: ambiguous',safe_summary('Diagnostics',raw+'Expected output guards: not verified\n'))
     def test_unknown_values_never_copied(self):
         result = safe_summary('Diagnostics', 'Expected output guard: verified secret\n=== Health ===\n{"dns_ok":"secret","https_ok":1}')
         self.assertNotIn('secret', result)

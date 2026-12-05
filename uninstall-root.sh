@@ -35,7 +35,7 @@ rm -f /etc/netns/vpn-apps/{resolv.conf,nsswitch.conf} /run/vpn-apps-health.json 
 rmdir /etc/netns/vpn-apps 2>/dev/null || true
 if [[ ${1:-keep} == purge ]]; then rm -rf -- /etc/vpn-apps; rm -f /etc/vpn-apps-locations.json /var/lib/vpn-apps/shutdown.log /var/lib/vpn-apps/shutdown.previous; fi
 rm -f /usr/local/libexec/vpn_apps_backends.py /usr/local/libexec/vpn_apps_profiles.py /usr/local/libexec/vpn_apps_wireguard.py /usr/local/libexec/vpn_apps_wireguard_store.py /usr/local/libexec/vpn_apps_wireguard_runtime.py /usr/local/libexec/vpn_apps_wireguard_managed.py
-rm -f /usr/local/libexec/vpn-apps-{locations,monitor,firewall,performance} /usr/local/libexec/vpn_apps_instances.py /usr/local/libexec/vpn_apps_guard.py /usr/local/libexec/vpn_apps_host_guard.py /usr/local/libexec/vpn_apps_shutdown.py /usr/local/libexec/vpn_apps_security.py /usr/local/libexec/vpn_apps_inspect.py /usr/local/sbin/vpn-appsctl /usr/local/sbin/vpn-apps-uninstall
+rm -f /usr/local/libexec/vpn-apps-{locations,monitor,firewall,performance} /usr/local/libexec/vpn_apps_instances.py /usr/local/libexec/vpn_apps_guard.py /usr/local/libexec/vpn_apps_host_guard.py /usr/local/libexec/vpn_apps_shutdown.py /usr/local/libexec/vpn_apps_security.py /usr/local/libexec/vpn_apps_inspect.py /usr/local/libexec/vpn_apps_measurements.py /usr/local/sbin/vpn-appsctl /usr/local/sbin/vpn-apps-uninstall
 rm -f /usr/local/sbin/openparalinkctl
 rmdir /var/lib/vpn-apps 2>/dev/null || true
 # Do not disable global forwarding, remove packages, or stop firewalld: other software may need them.

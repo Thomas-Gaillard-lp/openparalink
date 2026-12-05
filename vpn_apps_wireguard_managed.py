@@ -406,6 +406,7 @@ class Managed(Runtime):
         (PERSIST/(self.app+'-owned')).unlink(missing_ok=True)
         state_path(i.slot).unlink()
         (RUN/(self.app+'-close-pending')).unlink(missing_ok=True)
+        (RUN/(self.app+'-measurement-pending')).unlink(missing_ok=True)
 
 
 def shutil_which(name):
@@ -457,26 +458,31 @@ def connect(slot,name,port,mode,uid):
         if set(r.owned)!={r.app,r.transport} or not r.host_guard:
             raise RuntimeFailure('Incomplete connection; disconnect before retrying')
         # Same-location reconnect does not move or terminate resident apps.
-        with workers(i):
-            r.lower()
-            r.stop_anchor()
-            i.healthfile(RUN).unlink(missing_ok=True)
-            # Only repair the expected topology and unchanged guards.
-            r.verify_names()
-            if not r.host_matches() or not r.pair_ok(r.links(r.transport)):
-                raise RuntimeFailure('Connection protection changed; disconnect first')
-            for n,spec in ((r.app,app_rules()),(r.transport,transport_rules(i,p.endpoint))):
-                if normalize(r.ns(n,'nft','-y','list','table','inet','vpn_guard'))!=normalize(spec):
-                    raise RuntimeFailure('Connection guard changed; disconnect first')
-            if TUN in r.links(r.app):
-                r.ip(r.app,'link','del',TUN)
-            r.create_tunnel()
-            try:
-                r.activate()
-                pid=r.start_anchor()
-            except BaseException:
+        pending=RUN/(i.name+'-measurement-pending')
+        atomic(pending,'')
+        try:
+            with workers(i):
                 r.lower()
-                raise
+                r.stop_anchor()
+                i.healthfile(RUN).unlink(missing_ok=True)
+                # Only repair the expected topology and unchanged guards.
+                r.verify_names()
+                if not r.host_matches() or not r.pair_ok(r.links(r.transport)):
+                    raise RuntimeFailure('Connection protection changed; disconnect first')
+                for n,spec in ((r.app,app_rules()),(r.transport,transport_rules(i,p.endpoint))):
+                    if normalize(r.ns(n,'nft','-y','list','table','inet','vpn_guard'))!=normalize(spec):
+                        raise RuntimeFailure('Connection guard changed; disconnect first')
+                if TUN in r.links(r.app):
+                    r.ip(r.app,'link','del',TUN)
+                r.create_tunnel()
+                try:
+                    r.activate()
+                    pid=r.start_anchor()
+                except BaseException:
+                    r.lower()
+                    raise
+        finally:
+            pending.unlink(missing_ok=True)
     else:
         r=Managed(slot,name,p)
         # Preflight must not mutate resources. Permit existing policy's forwarding

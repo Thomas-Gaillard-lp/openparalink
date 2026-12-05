@@ -11,6 +11,12 @@ from pathlib import Path
 import tempfile
 
 FLAGS = {
+    'VPN data channel and guards: verified': ('VPN data channel', 'verified'),
+    'VPN data channel: not verified': ('VPN data channel', 'not verified'),
+    'Expected output guards: verified': ('Firewall guard', 'verified'),
+    'Expected output guards: not verified': ('Firewall guard', 'not verified'),
+    'Host-side Kill Switch verified': ('Host-side firewall guard', 'verified'),
+    'Host-side Kill Switch not verified': ('Host-side firewall guard', 'not verified'),
     'VPN data channel: userspace TUN (DCO disabled)': ('VPN data channel', 'userspace TUN'),
     'VPN data channel: not verified (inactive or unexpected interface)': ('VPN data channel', 'not verified'),
     'Expected output guard: verified': ('Firewall guard', 'verified'),

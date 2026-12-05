@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Bounded, opt-in performance sampling; pure parsing/statistics also used by GUI."""
 import concurrent.futures, fcntl, ipaddress, json, math, os, pathlib, re, statistics, subprocess, sys, time
-from vpn_apps_instances import parse_slot, session_report
+from vpn_apps_instances import parse_slot, _public_json
 SLOT=1
 NS='vpn-apps'
 TARGET='1.1.1.1'
@@ -24,10 +24,11 @@ def command(args,timeout=4):
     except (OSError,subprocess.TimeoutExpired):
         return -1,''
 
-def ping(vpn=False):
+def ping(vpn=False,tunnel="tun0"):
+    if tunnel not in ("tun0","wg0"):raise ValueError("Invalid tunnel interface")
     args=['ping','-4','-n','-c','1','-W','3']
     if vpn:
-        args=[('/usr/bin/ip' if os.path.exists('/usr/bin/ip') else '/usr/sbin/ip'),'netns','exec',NS]+args+['-I','tun0']
+        args=[('/usr/bin/ip' if os.path.exists('/usr/bin/ip') else '/usr/sbin/ip'),'netns','exec',NS]+args+['-I',tunnel]
     return ping_result(*command(args+[TARGET],4))
 
 def parse_tcp(text):
@@ -100,48 +101,65 @@ def retrans_delta(samples):
         prev_id=sid
     return total if pairs else None
 
-def identity(pid):
-    try:
-        p=pathlib.Path('/proc')/str(pid)
-        return ((p/'stat').read_text().rsplit(')',1)[1].split()[19],(p/'ns/net').stat().st_ino,(p/'exe').resolve().name)
-    except (OSError,IndexError):
+def parse_peer_metrics(handshakes, transfers, now=None):
+    """Parse only the single peer, stripping public keys from every result."""
+    h=handshakes.split()
+    t=transfers.split()
+    if (len(h)!=2 or len(t)!=3 or h[0]!=t[0] or
+            not re.fullmatch(r'[A-Za-z0-9+/]{43}=',h[0]) or
+            any(not re.fullmatch(r'[0-9]{1,20}',v) for v in (h[1],t[1],t[2]))):
         return None
+    stamp,rx,tx=map(int,(h[1],t[1],t[2]))
+    if any(v>=2**64 for v in (stamp,rx,tx)):return None
+    now=time.time() if now is None else now
+    return {'handshake_seen':stamp>0,'handshake_age_s':round(now-stamp,1) if 0<stamp<=now else None,
+            'rx_bytes':rx,'tx_bytes':tx}
 
-def current(pid,ident):
-    try:
-        return (int((RUN/(NS+'.pid')).read_text())==pid and identity(pid)==ident and ident[1]==(RUN/'netns'/NS).stat().st_ino and ident[2]=='openvpn')
-    except (OSError,ValueError,TypeError):
-        return False
+
+def peer_metrics(namespace):
+    # Use narrow wg show subcommands only, never dump/private-key/preshared-keys.
+    prefix=['ip','netns','exec',namespace,'wg','show','wg0']
+    rc,h=command(prefix+['latest-handshakes'],2)
+    if rc:return None
+    rc,t=command(prefix+['transfer'],2)
+    return parse_peer_metrics(h,t) if rc==0 else None
+
+
+def peer_delta(samples):
+    """Observed counter differences, skipping unavailable samples and resets."""
+    prev=None
+    totals=[0,0]
+    pairs=0
+    for s in samples:
+        d=s.get('peer')
+        if not isinstance(d,dict) or any(type(d.get(k)) is not int or d[k]<0 for k in ('rx_bytes','tx_bytes')):
+            prev=None
+            continue
+        values=(d['rx_bytes'],d['tx_bytes'])
+        if prev is not None and all(a>=b for a,b in zip(values,prev)):
+            totals=[v+a-b for v,a,b in zip(totals,values,prev)]
+            pairs+=1
+        prev=values
+    return dict(rx_bytes=totals[0],tx_bytes=totals[1]) if pairs else None
+
 
 def session():
+    from vpn_apps_measurements import session_token, verified
     try:
-        h=json.loads((RUN/(NS+'-health.json')).read_text())
+        h=_public_json(RUN/(NS+'-health.json'))
     except FileNotFoundError:
         raise ValueError('Wait for the connection health check before starting performance monitoring.') from None
-    pid=h['pid']
-    server=h['server']
-    if h.get('slot',1)!=SLOT:
-        raise ValueError('Wrong connection health report.')
-    if type(pid) is not int or pid<=1 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}',server):
-        raise ValueError('Invalid tunnel state.')
-    ident=identity(pid)
-    if not ident or h['identity']!=ident[0] or not current(pid,ident):
-        raise ValueError('Connect to a VPN location before starting performance monitoring.')
-    state=session_report(SLOT,run=RUN)
-    if not state or state['pid']!=pid or state['identity']!=ident[0] or state['server']!=server:
-        raise ValueError('Connection session changed.')
-    reg=json.loads(pathlib.Path('/etc/vpn-apps-locations.json').read_text())
-    ep=reg[server]
-    if isinstance(ep,str):
-        ep={'address':ep,'protocol':'tcp','port':443}
-    addr=str(ipaddress.IPv4Address(ep['address']))
-    proto=state['protocol']
-    port=state['port']
-    if proto!=ep['protocol']:
-        raise ValueError('Connection protocol changed.')
-    if proto not in ('tcp','udp') or type(port) is not int or not 1<=port<=65535:
-        raise ValueError('Invalid endpoint.')
-    return pid,ident,server,addr,proto,port,ep.get('tuning',{})
+    token=session_token(SLOT,RUN)
+    if (token is None or h.get('slot',1)!=SLOT or
+            any(h.get(k)!=getattr(token,k) for k in ('pid','identity','server')) or
+            not 0<=time.monotonic()-h['checked']<=75 or not verified(token,RUN)):
+        raise ValueError('Connect to a verified VPN location before starting performance monitoring.')
+    tuning={}
+    if token.technology=='openvpn':
+        reg=_public_json(pathlib.Path('/etc/vpn-apps-locations.json'))
+        ep=reg[token.server]
+        if isinstance(ep,dict):tuning=ep.get('tuning',{})
+    return token,tuning
 
 def emit(data):
     print(json.dumps(data,allow_nan=False),flush=True)
@@ -153,39 +171,59 @@ def main():
     instance=parse_slot(os.environ.get('VPN_APPS_SLOT','1'))
     SLOT=instance.slot
     NS=instance.name
-    # Separate lock: never block connect/disconnect while monitoring.
-    with open(RUN/(NS+'-performance.lock'),'a') as lock:
-        try:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError('A performance session is already running.')
-        pid,ident,server,addr,proto,port,tuning=session()
-        emit({'type':'session','slot':SLOT,'server':server,'protocol':proto,'port':port,'tuning':tuning,'target':TARGET,'started':time.time()})
+    from vpn_apps_measurements import session_token, verified, worker_lock
+    # Lifetime lock avoids duplicate measurements; probe lock is only held
+    # during each bounded sample so disconnect/reconnect can drain it.
+    fd=worker_lock(RUN/(NS+'-performance.lock'))
+    try:
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise ValueError('A performance session is already running.')
+        token,tuning=session()
+        emit({'type':'session','slot':SLOT,'server':token.server,'protocol':token.protocol,'port':token.port,
+              'tuning':tuning,'peer_metrics':token.technology=='wireguard','target':TARGET,'started':time.time()})
         start=time.monotonic()
         wifi_due=0
         wifi=None
+        reason='Session ended (time limit or tunnel changed).'
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            while time.monotonic()-start<DURATION and current(pid,ident):
+            while time.monotonic()-start<DURATION and session_token(SLOT,RUN)==token:
                 tick=time.monotonic()
-                direct=pool.submit(ping)
-                vpn=pool.submit(ping,True)
-                tcp=pool.submit(command,[('/usr/bin/ip' if os.path.exists('/usr/bin/ip') else '/usr/sbin/ip'),'netns','exec',NS,'ss','-4Htein','state','established','dst',f'{addr}:{port}'],2) if proto=='tcp' else None
-                wf=pool.submit(command,['/usr/bin/nmcli','--wait','2','-t','-f','IN-USE,SIGNAL','device','wifi','list','--rescan','no'],3) if tick>=wifi_due else None
-                d=direct.result()
-                v=vpn.result()
-                t=None
-                if tcp:
-                    rc,out=tcp.result()
-                    t=parse_tcp(out) if rc==0 else None
-                if wf:
-                    rc,out=wf.result()
-                    wifi=wifi_signal(out) if rc==0 else None
-                    wifi_due=tick+10
-                if not current(pid,ident):
-                    break
-                emit({'type':'sample','elapsed':round(tick-start,3),'timestamp':time.time(),'direct':d,'vpn':v,'tcp':t,'wifi_pct':wifi})
+                probe_fd=worker_lock(RUN/(NS+'-probe.lock'))
+                try:
+                    try:fcntl.flock(probe_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        time.sleep(.25)
+                        continue
+                    # Never transmit a measurement if the selected topology or
+                    # guard failed verification. Revalidate before publishing.
+                    if not verified(token,RUN):
+                        reason='Connection protection changed or could not be verified.'
+                        break
+                    direct=pool.submit(ping)
+                    vpn=pool.submit(ping,True,token.tunnel)
+                    tcp=pool.submit(command,['ip','netns','exec',NS,'ss','-4Htein','state','established','dst',f'{token.address}:{token.port}'],2) if token.protocol=='tcp' else None
+                    peer=pool.submit(peer_metrics,NS) if token.technology=='wireguard' else None
+                    wf=pool.submit(command,['/usr/bin/nmcli','--wait','2','-t','-f','IN-USE,SIGNAL','device','wifi','list','--rescan','no'],3) if tick>=wifi_due else None
+                    d=direct.result()
+                    v=vpn.result()
+                    t=None
+                    if tcp:
+                        rc,out=tcp.result()
+                        t=parse_tcp(out) if rc==0 else None
+                    peer_data=peer.result() if peer else None
+                    if wf:
+                        rc,out=wf.result()
+                        wifi=wifi_signal(out) if rc==0 else None
+                        wifi_due=tick+10
+                    if not verified(token,RUN):
+                        reason='Connection protection changed; measurement discarded.'
+                        break
+                    emit({'type':'sample','elapsed':round(tick-start,3),'timestamp':time.time(),'direct':d,'vpn':v,
+                          'tcp':t,'peer':peer_data,'wifi_pct':wifi})
+                finally:os.close(probe_fd)
                 time.sleep(max(0,INTERVAL-(time.monotonic()-tick)))
-        emit({'type':'end','reason':'Session ended (time limit or tunnel changed).'})
+        emit({'type':'end','reason':reason})
+    finally:os.close(fd)
 if __name__=='__main__':
     try:
         main()

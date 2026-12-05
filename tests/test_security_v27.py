@@ -125,13 +125,17 @@ class Inspection(unittest.TestCase):
         self.assertEqual(inspect.classify('tunnel',row,ENDPOINT,'10.203.0.2'),'Tunnel')
     def test_scope_and_duration_bounded(self):
         self.assertIn('vpn-host-8',inspect.capture_command(8,'veth'))
+        self.assertIn('wg0',inspect.capture_command(8,'tunnel',30,'wireguard'))
+        self.assertNotIn('tun0',inspect.capture_command(8,'tunnel',30,'wireguard'))
+        self.assertIn('vpn-host-8',inspect.capture_command(8,'veth',30,'wireguard'))
+        with self.assertRaises(ValueError):inspect.capture_command(1,'tunnel',30,'invalid')
         self.assertEqual(inspect.capture_command(2,'tunnel')[:4],['ip','netns','exec','vpn-apps-2'])
         for slot,point in ((9,'veth'),(1,'any')):
             with self.assertRaises(ValueError):inspect.capture_command(slot,point)
         with self.assertRaises(ValueError):inspect.inspect(1,3600)
         with patch.object(inspect,'session_token',return_value=None),self.assertRaises(ValueError):inspect.inspect(1,30)
     def test_invalid_guard_blocks_capture(self):
-        with patch.object(inspect,'session_token',return_value=(1,2,3)),patch.object(inspect,'verify_session_guard',return_value=False),patch.object(inspect.subprocess,'Popen') as launch:
+        with patch.object(inspect,'session_token',return_value=(1,2,3)),patch.object(inspect,'verified',return_value=False),patch.object(inspect.subprocess,'Popen') as launch:
             with self.assertRaises(ValueError):inspect.inspect(1,30)
             launch.assert_not_called()
 
@@ -140,7 +144,7 @@ class Inspection(unittest.TestCase):
 # separate real-netns CI fixtures.
 class WorkerIntegration(unittest.TestCase):
     @unittest.skipUnless(os.geteuid()==0,'root fixture')
-    def run_worker(self, limit, cancel):
+    def run_worker(self, limit, cancel, technology="openvpn"):
         import subprocess,sys,selectors,time
         with tempfile.TemporaryDirectory() as t:
             tmp=pathlib.Path(t)
@@ -158,14 +162,13 @@ while True:time.sleep(.1)
             driver='''import sys,pathlib
 import vpn_apps_inspect as m
 m.RUN=pathlib.Path(sys.argv[1]);m.MAX_PACKETS=int(sys.argv[2])
-m.session_token=lambda slot:(123,'12345',1,456,'198.18.0.2','tcp',443)
-m.verify_session_guard=lambda *a:True
-m.verify_host_guard=lambda *a:True
-m.verified_links=lambda *a:True
+from vpn_apps_measurements import Token
+m.session_token=lambda *a:Token(1,123,'12345',1,(1,456),(1,457),'Lab','198.18.0.2','udp' if sys.argv[5]=='wireguard' else 'tcp',443,sys.argv[5])
+m.verified=lambda *a:True
 m.capture_command=lambda *a:[sys.executable,sys.argv[3],sys.argv[4]]
 m.inspect(1,30)
 '''
-            proc=subprocess.Popen([sys.executable,'-c',driver,t,str(limit),str(fixture),payload],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            proc=subprocess.Popen([sys.executable,'-c',driver,t,str(limit),str(fixture),payload,technology],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             sel=selectors.DefaultSelector();sel.register(proc.stdout,selectors.EVENT_READ)
             records=[];buf=b'';deadline=time.monotonic()+12;sent=False
             try:
@@ -192,4 +195,9 @@ m.inspect(1,30)
     def test_worker_cancellation_and_kernel_statistics(self):
         rows,end=self.run_worker(20000,True)
         self.assertEqual(end['reason'],'Stopped by user');self.assertEqual(end['count'],2)
+        self.assertEqual({x['point'] for x in rows if x['type']=='packet'},{'tunnel','veth'})
+
+    def test_wireguard_worker_cancellation(self):
+        rows,end=self.run_worker(20000,True,'wireguard')
+        self.assertEqual(end['reason'],'Stopped by user')
         self.assertEqual({x['point'] for x in rows if x['type']=='packet'},{'tunnel','veth'})

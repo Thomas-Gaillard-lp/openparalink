@@ -1,6 +1,6 @@
-# WireGuard development — v2.8, packages 1–3
+# WireGuard development — v2.8, packages 1–4
 
-Status: package 3 integrates the WireGuard backend into the development controller and GUI. Production qualification is still pending. The released version remains v2.7.2; do not publish a v2.8 release until package 5. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
+Status: package 4 integrates the measurement, diagnostic and inspection tools with the backend introduced in package 3. Production qualification is still pending. The released version remains v2.7.2; do not publish a v2.8 release until package 5. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
 
 ## Profile and backend contract
 
@@ -143,3 +143,24 @@ same-slot reconnect with a resident application, guard failure, scoped
 disconnect and preservation of a separate reserved namespace. It uses
 disposable keys and no external VPN provider. Package 3 also adds a root-only
 mixed-profile storage lifecycle test and Qt shared-workflow smoke assertions.
+
+
+## Package 4 — shared measurements and inspection
+
+- Performance uses the selected session's verified tunnel, either tun0 or wg0.
+  Direct and tunneled IPv4 ping, jitter, loss and Wi-Fi measurements remain
+  comparable. OpenVPN TCP socket statistics remain available; WireGuard
+  shows handshake age and observed peer transfer counters instead. These
+  counters do not establish latency, packet loss, throughput or peer reachability.
+- Measurement and inspection workers bind to an immutable session identity
+  and verify the topology and guards before work. Performance rechecks
+  before publishing each sample; live capture periodically rechecks guards
+  and ends on identity changes. Reconnect drains the previous workers.
+- Optional live inspection captures the selected tunnel and the corresponding
+  host-side veth with the same bounded header-only presentation. It does not
+  persist PCAP data. Keys are not read by the measurement commands or included
+  in reports. The shared diagnostic summary recognizes both sets of guards.
+- The disposable kernel lab now tests actual tunnel ICMP, peer statistics,
+  capture at both points, and stale-token invalidation on reconnect. Full
+  root-only and Qt qualification is required in CI. Package 5 remains the
+  release gate for mixed real-world connections and distribution packaging.

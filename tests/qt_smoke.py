@@ -46,6 +46,24 @@ with tempfile.TemporaryDirectory() as home:
                 wallet.assert_not_called()
             window.location_picker.clear()
 
+        # Keep one Performance page with backend-appropriate transport metrics.
+        page=window.performance_pages[1]
+        page.handle(dict(type='session',server='Native',slot=1,protocol='udp',port=51820,peer_metrics=True))
+        for elapsed in (1,2):
+            page.handle(dict(type='sample',elapsed=elapsed,timestamp=elapsed,
+                direct=dict(status='reply',ms=10),vpn=dict(status='reply',ms=20),
+                peer=dict(handshake_seen=True,handshake_age_s=1,
+                          rx_bytes=100*elapsed,tx_bytes=200*elapsed),tcp=None,wifi_pct=None))
+        assert 'Encrypted transport' in page.tcp.text()
+        assert 'observed received: 100.0 B' in page.tcp.text()
+        assert 'observed sent: 200.0 B' in page.tcp.text()
+        assert 'retrans' not in page.comparison.toPlainText()
+        assert 'WireGuard' not in page.tcp.text()
+        page.runs.clear()
+        page.current=None
+        page.graph.samples=[]
+        page.update_comparison()
+
         # Missing samples must never be shown as zero, and actual observation
         # warnings are separate from routine blocked packets.
         import time

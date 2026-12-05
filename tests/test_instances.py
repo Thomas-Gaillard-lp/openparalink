@@ -41,11 +41,13 @@ class InstanceTests(unittest.TestCase):
   with patch.object(performance,'NS','vpn-apps-4'),patch.object(performance,'command',return_value=(0,'time=20 ms')) as call:
    performance.ping(True);self.assertEqual(call.call_args.args[0][:4],['/usr/bin/ip','netns','exec','vpn-apps-4'])
  def test_performance_effective_port(self):
-  with tempfile.TemporaryDirectory() as t:
-   root=pathlib.Path(t);(root/'vpn-apps-2-health.json').write_text(json.dumps({'slot':2,'pid':123,'server':'Milano','identity':'1'}));reg=json.dumps({'Milano':{'address':'195.86.6.249','protocol':'tcp','port':443,'ports':[443,8443]}});old=pathlib.Path.read_text
-   def read(p,*a,**k):return reg if p==pathlib.Path('/etc/vpn-apps-locations.json') else old(p,*a,**k)
-   with patch.object(performance,'RUN',root),patch.object(performance,'NS','vpn-apps-2'),patch.object(performance,'SLOT',2),patch.object(performance,'identity',return_value=('1',2,'openvpn')),patch.object(performance,'current',return_value=True),patch.object(performance,'session_report',return_value={'pid':123,'identity':'1','server':'Milano','protocol':'tcp','port':8443}),patch.object(pathlib.Path,'read_text',read):
-    self.assertEqual(performance.session()[5],8443)
+  from vpn_apps_measurements import Token
+  import time
+  token=Token(2,123,'1',1,(1,2),(1,2),'Milano','195.86.6.249','tcp',8443,'openvpn')
+  health=dict(slot=2,pid=123,server='Milano',identity='1',checked=time.monotonic())
+  registry={'Milano':{'address':'195.86.6.249','protocol':'tcp','port':443,'ports':[443,8443]}}
+  with patch.object(performance,'NS','vpn-apps-2'),patch.object(performance,'SLOT',2),patch.object(performance,'_public_json',side_effect=[health,registry]),patch('vpn_apps_measurements.session_token',return_value=token),patch('vpn_apps_measurements.verified',return_value=True):
+   self.assertEqual(performance.session()[0].port,8443)
 
 @unittest.skipUnless(os.geteuid()==0,'root required for root-owned status fixtures')
 class SessionTests(unittest.TestCase):

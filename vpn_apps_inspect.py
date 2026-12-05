@@ -14,15 +14,14 @@ import os
 import pathlib
 import selectors
 import signal
-import stat
 import struct
 import subprocess
 import sys
 import time
 
-from vpn_apps_instances import Instance, parse_slot, session_report, closing_slot
-from vpn_apps_guard import verify_session_guard
-from vpn_apps_host_guard import verify as verify_host_guard, names, pair_state, ip
+from vpn_apps_instances import Instance, parse_slot
+from vpn_apps_host_guard import names
+from vpn_apps_measurements import session_token, verified, worker_lock
 
 RUN = pathlib.Path('/run')
 ENV = {'PATH':'/usr/bin:/usr/sbin', 'LC_ALL':'C'}
@@ -134,33 +133,14 @@ def classify(point, packet, endpoint, peer):
     return 'Unclassified veth'
 
 
-def session_token(slot):
-    i=Instance(slot)
-    if closing_slot(slot):return None
-    session=session_report(slot)
-    if not session:return None
-    try:
-        inode=i.namespace().stat().st_ino
-        owner=RUN/(i.name+'-owned');st=owner.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022 or int(owner.read_text())!=inode:return None
-        if pathlib.Path('/proc',str(session['pid']),'exe').resolve().name!='openvpn':return None
-        return (session['pid'],session['identity'],session['started'],inode,session['address'],session['protocol'],session['port'])
-    except (OSError,ValueError,TypeError,KeyError):return None
-
-
-def verified_links(slot):
-    i=Instance(slot)
-    if pair_state(slot,i.name)!='present':return False
-    rows=json.loads(ip('-n',i.name,'-d','-j','link','show','dev','tun0'))
-    return len(rows)==1 and rows[0].get('linkinfo',{}).get('info_kind')=='tun'
-
-
-def capture_command(slot, point, duration=300):
+def capture_command(slot, point, duration=300, technology="openvpn"):
     i=Instance(slot)
     if duration not in DURATIONS:raise ValueError('Invalid inspection duration')
+    if technology not in ('openvpn','wireguard'):raise ValueError('Invalid connection type')
+    tunnel='wg0' if technology=='wireguard' else 'tun0'
     # No user-supplied interface, output filename, filter, or tcpdump options.
     args=['/usr/sbin/tcpdump' if pathlib.Path('/usr/sbin/tcpdump').is_file() else '/usr/bin/tcpdump',
-          '-n','-p','-U','-s',str(SNAPLEN),'-Z','nobody','-w','-','-i', 'tun0' if point=='tunnel' else i.host]
+          '-n','-p','-U','-s',str(SNAPLEN),'-Z','nobody','-w','-','-i', tunnel if point=='tunnel' else i.host]
     # Independent child deadline even if the worker is killed abruptly.
     args=['/usr/bin/timeout','--signal=INT','--kill-after=2s',str(duration+10)+'s',*args]
     if point=='tunnel':return ['ip','netns','exec',i.name,*args]
@@ -197,10 +177,10 @@ def stop_child(child):
 def inspect(slot, duration):
     if duration not in DURATIONS:raise ValueError('Invalid inspection duration')
     i=Instance(slot)
-    token=session_token(slot)
-    if not token or not verify_session_guard(i.name,i.statefile()) or not verify_host_guard(slot,i.statefile()) or not verified_links(slot):
+    token=session_token(slot,RUN)
+    if not token or not verified(token,RUN):
         raise ValueError('Connect to a verified VPN before inspection')
-    lock=os.open(RUN/(i.name+'-inspection.lock'),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    lock=worker_lock(RUN/(i.name+'-inspection.lock'))
     children={}; parsers={}; errors={}; count=lost=0; reason='Duration reached'; incomplete=False; tail_discarded=0
     stop=False
     def request_stop(*_):
@@ -210,31 +190,33 @@ def inspect(slot, duration):
     os.set_blocking(sys.stdout.fileno(),False)
     sel=selectors.DefaultSelector()
     try:
-        st=os.fstat(lock)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_nlink!=1 or st.st_mode&0o077:raise ValueError('Unsafe inspection lock')
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError('Inspection already running for this connection')
         # Cleanup may have acquired this lock between the first token check
         # and our acquisition. Recheck before spawning any capture process.
-        if session_token(slot)!=token or not verified_links(slot):
+        if session_token(slot,RUN)!=token or not verified(token,RUN):
             raise ValueError('VPN session or interfaces changed before capture')
         # stdin EOF allows cooperative cancellation without privileged signals
         # from the UI; stdout HUP / deadline also bound helper lifetime.
         try:sel.register(sys.stdin,selectors.EVENT_READ,('cancel',None))
         except (OSError,ValueError):pass
         for point in ('tunnel','veth'):
-            child=subprocess.Popen(capture_command(slot,point,duration),start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=ENV)
+            child=subprocess.Popen(capture_command(slot,point,duration,token.technology),start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=ENV)
             children[point]=child;parsers[point]=Pcap();errors[point]=bytearray()
             sel.register(child.stdout,selectors.EVENT_READ,('data',point));sel.register(child.stderr,selectors.EVENT_READ,('err',point))
-        if session_token(slot)!=token or not verified_links(slot):raise ValueError('VPN session or interfaces changed during capture setup')
+        if session_token(slot,RUN)!=token or not verified(token,RUN):raise ValueError('VPN session or interfaces changed during capture setup')
         send_final(dict(type='start',slot=slot,duration=duration,max_packets=MAX_PACKETS))
-        deadline=time.monotonic()+duration;next_check=0
+        deadline=time.monotonic()+duration;next_check=0;next_guard=time.monotonic()+5
         while time.monotonic()<deadline and count<MAX_PACKETS and not stop:
             now=time.monotonic()
             if now>=next_check:
-                if session_token(slot)!=token:
+                if session_token(slot,RUN)!=token:
                     reason='VPN disconnected or session changed';incomplete=True;break
                 next_check=now+.25
+            if now>=next_guard:
+                if not verified(token,RUN):
+                    reason='Connection protection changed or could not be verified';incomplete=True;break
+                next_guard=time.monotonic()+5
             for key,_ in sel.select(.20):
                 kind,point=key.data
                 if kind=='cancel':
@@ -250,11 +232,13 @@ def inspect(slot, duration):
                     errors[point].extend(chunk)
                     del errors[point][:-8192]
                     continue
+                if session_token(slot,RUN)!=token:
+                    reason='VPN disconnected or session changed';incomplete=True;stop=True;break
                 for timestamp,length,packet in parsers[point].feed(chunk):
                     if count>=MAX_PACKETS:break
                     count+=1
                     if not emit(dict(type='packet',point=point,timestamp=timestamp,length=length,
-                                     status=classify(point,packet,token[4:],names(slot)[2]),**packet)):
+                                     status=classify(point,packet,token.endpoint,names(slot)[2]),**packet)):
                         lost+=1
         if count>=MAX_PACKETS:reason='Packet limit reached';incomplete=True
         elif stop and reason=='Duration reached':reason='Stopped by user'

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Qt performance page; no privileged work on the GUI thread."""
-import csv,json,os,pathlib,selectors,subprocess,tempfile,threading,time
+import csv,io,json,os,pathlib,selectors,subprocess,tempfile,threading,time
 from PyQt6.QtCore import Qt,pyqtSignal,QPointF
 from PyQt6.QtGui import QPainter,QPen,QColor
 from PyQt6.QtWidgets import QWidget,QLabel,QHBoxLayout,QVBoxLayout,QPushButton,QFileDialog,QMessageBox,QPlainTextEdit
-from vpn_apps_performance import summarize,retrans_delta
+from vpn_apps_performance import summarize,retrans_delta,peer_delta
+from vpn_apps_report import save_private_report
 from vpn_apps_status import helper_error
 
 class Graph(QWidget):
@@ -58,6 +59,22 @@ class Graph(QWidget):
 
 def fmt(v):
     return '—' if v is None else f'{v:.1f}'
+def byte_text(value):
+    if value is None:return '—'
+    for unit in ('B','KiB','MiB','GiB','TiB'):
+        if value<1024 or unit=='TiB':return f'{value:.1f} {unit}'
+        value/=1024
+
+
+def transport_summary(samples, peer_enabled=False):
+    peer=peer_delta(samples)
+    if peer:
+        return 'received '+byte_text(peer['rx_bytes'])+' | sent '+byte_text(peer['tx_bytes'])
+    if peer_enabled:return 'received — | sent —'
+    retrans=retrans_delta(samples)
+    return 'retrans '+str(retrans if retrans is not None else '—')
+
+
 def stats_text(samples,key):
     d=summarize(samples,key)
     return (f"Min / mean / p95 / max: {fmt(d['min_ms'])} / {fmt(d['avg_ms'])} / {fmt(d['p95_ms'])} / {fmt(d['max_ms'])} ms\n"
@@ -102,12 +119,12 @@ class PerformancePage(QWidget):
         layout.addWidget(self.graph)
         self.direct=QLabel('Direct connection: —')
         self.vpn=QLabel('VPN connection: —')
-        self.tcp=QLabel('TCP transport: —')
+        self.tcp=QLabel('Transport measurements: —')
         self.wifi=QLabel('Wi-Fi signal: —')
         for item in (self.direct,self.vpn,self.tcp,self.wifi):
             item.setWordWrap(True)
             layout.addWidget(item)
-        note=QLabel('ICMP probes to 1.1.1.1, approximately every 2 seconds (up to 3-second reply timeout). ICMP is not game traffic. Jitter is mean absolute difference of successive replies; p95 is nearest rank. Missing measurements are not counted as lost packets.')
+        note=QLabel('ICMP probes to 1.1.1.1, approximately every 2 seconds (up to 3-second reply timeout). ICMP is not game traffic. Jitter is mean absolute difference of successive replies; p95 is nearest rank. Missing measurements are not counted as lost packets. Peer counters include all encrypted connection traffic, not just test probes; handshake age is not latency.')
         note.setWordWrap(True)
         note.setObjectName('muted')
         layout.addWidget(note)
@@ -222,7 +239,18 @@ class PerformancePage(QWidget):
             self.vpn.setText('VPN — '+stats_text(samples,'vpn'))
             tcp=item.get('tcp') or {}
             delta=retrans_delta(samples)
-            self.tcp.setText('TCP socket — RTT '+fmt(tcp.get('rtt_ms'))+' ms | RTO '+fmt(tcp.get('rto_ms'))+' ms | cwnd '+str(tcp.get('cwnd') if tcp.get('cwnd') is not None else '—')+' | observed retransmissions '+str(delta if delta is not None else '—') if self.current['session']['protocol']=='tcp' else 'TCP socket statistics do not apply to UDP.')
+            if self.current['session'].get('peer_metrics'):
+                peer=item.get('peer')
+                observed=peer_delta(samples)
+                age=('Not yet observed' if not peer['handshake_seen'] else (fmt(peer['handshake_age_s'])+' s' if peer['handshake_age_s'] is not None else 'Unavailable')) if peer else 'Unavailable'
+                self.tcp.setText('Encrypted transport — last handshake: '+age+
+                    ' | observed received: '+byte_text(observed['rx_bytes'] if observed else None)+
+                    ' | observed sent: '+byte_text(observed['tx_bytes'] if observed else None) if peer else
+                    'Encrypted transport — measurements unavailable')
+            elif self.current['session']['protocol']=='tcp':
+                self.tcp.setText('TCP socket — RTT '+fmt(tcp.get('rtt_ms'))+' ms | RTO '+fmt(tcp.get('rto_ms'))+' ms | cwnd '+str(tcp.get('cwnd') if tcp.get('cwnd') is not None else '—')+' | observed retransmissions '+str(delta if delta is not None else '—'))
+            else:
+                self.tcp.setText('TCP socket statistics do not apply to UDP.')
             self.wifi.setText('Wi-Fi signal (cached, no active scan): '+(str(item['wifi_pct'])+'%' if item.get('wifi_pct') is not None else 'Unavailable / not Wi-Fi'))
             self.update_comparison()
     def update_comparison(self):
@@ -233,7 +261,7 @@ class PerformancePage(QWidget):
             v=summarize(s,'vpn')
             direct=summarize(s,'direct')
             t=d.get('tuning') or 'defaults'
-            lines.append(f"{d['server']} · {d['protocol'].upper()} {d['port']} · {len(s)} samples · {t}\n  VPN p95 {fmt(v['p95_ms'])} ms | max {fmt(v['max_ms'])} ms | loss {fmt(v['loss_pct'])}% | direct p95 {fmt(direct['p95_ms'])} ms | retrans {retrans_delta(s) if retrans_delta(s) is not None else '—'}")
+            lines.append(f"{d['server']} · {d['protocol'].upper()} {d['port']} · {len(s)} samples · {t}\n  VPN p95 {fmt(v['p95_ms'])} ms | max {fmt(v['max_ms'])} ms | loss {fmt(v['loss_pct'])}% | direct p95 {fmt(direct['p95_ms'])} ms | {transport_summary(s,d.get("peer_metrics",False))}")
         self.comparison.setPlainText('\n\n'.join(lines))
     def ended(self,reason):
         self.running=False
@@ -248,16 +276,19 @@ class PerformancePage(QWidget):
         if not pathlib.Path(path).suffix:
             path+=('.csv' if selected.startswith('CSV') else '.json')
         try:
-            with open(path,'w',encoding='utf-8',newline='') as f:
-                if path.lower().endswith('.csv'):
-                    writer=csv.writer(f)
-                    writer.writerow(['session','connection','server','protocol','port','tuning','elapsed_s','timestamp','direct_status','direct_ms','vpn_status','vpn_ms','tcp_rtt_ms','tcp_rto_ms','tcp_cwnd','tcp_retrans_total','tcp_bytes_retrans','tcp_socket_id','wifi_pct'])
-                    for i,r in enumerate(self.runs,1):
-                        d=r['session']
-                        for s in r['samples']:
-                            t=s.get('tcp') or {}
-                            writer.writerow([i,d.get('slot',self.slot),d['server'],d['protocol'],d['port'],json.dumps(d.get('tuning',{})),s['elapsed'],s['timestamp'],s['direct']['status'],s['direct']['ms'],s['vpn']['status'],s['vpn']['ms'],t.get('rtt_ms'),t.get('rto_ms'),t.get('cwnd'),t.get('retrans_total'),t.get('bytes_retrans'),t.get('socket_id'),s.get('wifi_pct')])
-                else:
-                    json.dump({'version':'2.5','connection':self.slot,'runs':[dict(r,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples'])) for r in self.runs]},f,indent=2,allow_nan=False)
+            if path.lower().endswith('.csv'):
+                f=io.StringIO(newline='')
+                writer=csv.writer(f)
+                writer.writerow(['session','connection','server','protocol','port','tuning','elapsed_s','timestamp','direct_status','direct_ms','vpn_status','vpn_ms','tcp_rtt_ms','tcp_rto_ms','tcp_cwnd','tcp_retrans_total','tcp_bytes_retrans','tcp_socket_id','wifi_pct','handshake_seen','handshake_age_s','peer_rx_bytes','peer_tx_bytes'])
+                for i,r in enumerate(self.runs,1):
+                    d=r['session']
+                    for s in r['samples']:
+                        t=s.get('tcp') or {}
+                        peer=s.get('peer') or {}
+                        writer.writerow([i,d.get('slot',self.slot),d['server'],d['protocol'],d['port'],json.dumps(d.get('tuning',{})),s['elapsed'],s['timestamp'],s['direct']['status'],s['direct']['ms'],s['vpn']['status'],s['vpn']['ms'],t.get('rtt_ms'),t.get('rto_ms'),t.get('cwnd'),t.get('retrans_total'),t.get('bytes_retrans'),t.get('socket_id'),s.get('wifi_pct'),peer.get('handshake_seen'),peer.get('handshake_age_s'),peer.get('rx_bytes'),peer.get('tx_bytes')])
+                content=f.getvalue()
+            else:
+                content=json.dumps({'version':'2.5','connection':self.slot,'runs':[dict(r,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples']),peer_transfer=peer_delta(r['samples'])) for r in self.runs]},indent=2,allow_nan=False)
+            save_private_report(path,content)
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))

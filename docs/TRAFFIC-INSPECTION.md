@@ -68,7 +68,7 @@ manager is installed for this feature; the package is optional everywhere.
 1. Connect the VPN and open Security. Select its slot independently of Overview.
 2. Select 30 seconds, 60 seconds or five minutes; click Start inspection and
    authorize. Both current firewall configurations must verify before capture.
-3. View numeric packet metadata from `tun0` and the matching host veth. Filter
+3. View numeric packet metadata from the selected tunnel (`tun0` or `wg0`) and the matching host veth. Filter
    the displayed rows by point or unexpected/unclassified veth observations.
 4. Stop at any time. Capture also ends at 20,000 decoded records, disconnect,
    changed session, source failure or the selected time limit. Clear the view

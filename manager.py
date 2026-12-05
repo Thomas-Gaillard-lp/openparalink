@@ -24,9 +24,9 @@ from vpn_apps_instances import SLOTS, session_report, choose_targets, slot_reser
 from vpn_apps_status import application_observations, health_report, parse_ip_output, location_result, clean_helper_output, location_message, helper_error, health_summary
 from vpn_apps_report import safe_summary, save_private_report
 from vpn_apps_brand import vpn_icon, connection_icon
-from vpn_apps_performance_ui import PerformancePage, fmt
+from vpn_apps_performance_ui import PerformancePage, fmt, transport_summary
 from vpn_apps_security_ui import SecurityPage
-from vpn_apps_performance import summarize, retrans_delta
+from vpn_apps_performance import summarize, retrans_delta, peer_delta
 from vpn_apps_catalog import normalize_paths, normalize_preferences, desktop_catalog, rename_preference, save_preferences, metadata
 from vpn_apps_app_list import ApplicationList
 from PyQt6.QtCore import QTimer, pyqtSignal, Qt, QPointF
@@ -1569,12 +1569,12 @@ class Manager(QWidget):
             r=p.runs[-1]
             d=r['session']
             stats=summarize(r['samples'],'vpn')
-            lines.append(f'#{i} · {d["server"]} · {d["protocol"].upper()} {d["port"]} · '+('Monitoring' if p.running else 'Complete')+f'\n  p95 {fmt(stats["p95_ms"])} ms | max {fmt(stats["max_ms"])} ms | loss {fmt(stats["loss_pct"])}% | retrans {retrans_delta(r["samples"])}')
+            lines.append(f'#{i} · {d["server"]} · {d["protocol"].upper()} {d["port"]} · '+('Monitoring' if p.running else 'Complete')+f'\n  p95 {fmt(stats["p95_ms"])} ms | max {fmt(stats["max_ms"])} ms | loss {fmt(stats["loss_pct"])}% | {transport_summary(r["samples"],d.get("peer_metrics",False))}')
         text='\n\n'.join(lines) or 'No performance sessions recorded yet.'
         if self.perf_summary.toPlainText()!=text:
             self.perf_summary.setPlainText(text)
     def export_all_performance(self):
-        runs=[dict(r,connection=i,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples'])) for i,p in self.performance_pages.items() for r in p.runs]
+        runs=[dict(r,connection=i,direct_summary=summarize(r['samples'],'direct'),vpn_summary=summarize(r['samples'],'vpn'),retransmissions=retrans_delta(r['samples']),peer_transfer=peer_delta(r['samples'])) for i,p in self.performance_pages.items() for r in p.runs]
         if not runs:
             QMessageBox.information(self,'Performance','No measurements to export.')
             return
@@ -1584,7 +1584,7 @@ class Manager(QWidget):
         if not pathlib.Path(path).suffix:
             path+='.json'
         try:
-            pathlib.Path(path).write_text(json.dumps({'version':'2.7.2','runs':runs},indent=2,allow_nan=False))
+            save_private_report(path,json.dumps({'version':'2.7.2','runs':runs},indent=2,allow_nan=False))
         except (OSError,ValueError) as e:
             QMessageBox.warning(self,'Export report',str(e))
     def offer_reconnect(self,slot):

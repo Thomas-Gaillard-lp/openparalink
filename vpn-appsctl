@@ -68,10 +68,6 @@ case "${1:-}" in
 esac
 if [[ $1 == log && -e /run/$ns-wg-state.json ]]; then echo 'Connection status is available in Diagnostics.'; exit; fi
 if [[ $1 == log ]]; then if [[ -f "$logfile" ]]; then tail -n 80 "$logfile"; else echo 'No VPN session yet.'; fi; exit; fi
-if [[ ( $1 == performance || $1 == inspect ) && ( -e /run/$ns-wg-state.json || -L /run/$ns-wg-state.json ) ]]; then
- echo "Detailed measurements for this connection are not enabled in this development build."
- exit 1
-fi
 if [[ $1 == performance ]]; then
  [[ $# == 1 ]] || exit 2
  exec /usr/local/libexec/vpn-apps-performance
@@ -374,7 +370,7 @@ if [[ $1 == diagnostics ]]; then
  ip -n "$ns" -4 route || true
  echo '=== Transport safety (read-only) ==='
  if [[ -e $wg_state ]]; then
-  if wg_control verify "$slot" ""; then echo 'VPN data channel and guards: verified'; else echo 'VPN data channel: not verified'; fi
+  if wg_control verify "$slot" "" >/dev/null 2>&1; then wg_ok=1; echo 'VPN data channel and guards: verified'; else wg_ok=0; echo 'VPN data channel: not verified'; fi
   echo '=== Transport namespace ==='
   ip -n "opl-wg-tx-$slot" -br addr || true
   ip -n "opl-wg-tx-$slot" -4 route || true
@@ -385,12 +381,12 @@ if [[ $1 == diagnostics ]]; then
   echo 'VPN data channel: not verified (inactive or unexpected interface)'
  fi
  ip -n "$ns" -4 rule show || true
- ip -n "$ns" -4 route show table 203 || true
+ if [[ ! -e $wg_state ]]; then ip -n "$ns" -4 route show table 203 || true; fi
  echo '=== Namespace guard ===' 
  ip netns exec "$ns" nft list table inet vpn_guard || true
  echo '=== Security inspection (read-only; not a leak test) ==='
  if [[ -e $wg_state ]]; then
-  if wg_control verify "$slot" ""; then echo 'Expected output guards: verified'; else echo 'Expected output guards: not verified'; fi
+  if [[ ${wg_ok:-0} == 1 ]]; then echo 'Expected output guards: verified'; else echo 'Expected output guards: not verified'; fi
  elif [[ -f $sessionfile ]] && ip netns exec "$ns" nft -n list chain inet vpn_guard output |
   /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_guard.py session "$sessionfile" "$(id -u nm-openvpn)"; then
   echo 'Expected output guard: verified'
@@ -405,7 +401,7 @@ if [[ $1 == diagnostics ]]; then
  ip netns exec "$ns" nft list chain inet vpn_guard output || true
  echo '=== Host-side guard ==='
  if [[ -e $wg_state ]]; then
-  if wg_control verify "$slot" ""; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
+  if [[ ${wg_ok:-0} == 1 ]]; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
  elif /usr/bin/python3 -Es /usr/local/libexec/vpn_apps_host_guard.py verify "$slot" "$sessionfile"; then echo 'Host-side Kill Switch verified'; else echo 'Host-side Kill Switch not verified'; fi
  echo '=== Forwarding and firewall ===' 
  sysctl net.ipv4.ip_forward
