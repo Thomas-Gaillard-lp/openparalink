@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Open ParaLink v2.7.2 — self-contained graphical installer for Fedora KDE.
+# Open ParaLink v2.8.0 — self-contained graphical installer for Fedora KDE.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin
 umask 077

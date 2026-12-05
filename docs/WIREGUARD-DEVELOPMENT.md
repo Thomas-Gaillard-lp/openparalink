@@ -1,6 +1,6 @@
-# WireGuard development — v2.8, packages 1–4
+# WireGuard development — v2.8, packages 1–5
 
-Status: package 4 integrates the measurement, diagnostic and inspection tools with the backend introduced in package 3. Production qualification is still pending. The released version remains v2.7.2; do not publish a v2.8 release until package 5. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
+Status: package 5 prepares the v2.8.0 beta candidate, with mixed-backend local kernel tests and packaging checks. Real-provider desktop and distribution runtime qualification are still pending; the stable release remains v2.7.2 until the acceptance gates pass. Packages 1 and 2 below describe the historical foundation and isolated kernel lab.
 
 ## Profile and backend contract
 
@@ -164,3 +164,14 @@ mixed-profile storage lifecycle test and Qt shared-workflow smoke assertions.
   capture at both points, and stale-token invalidation on reconnect. Full
   root-only and Qt qualification is required in CI. Package 5 remains the
   release gate for mixed real-world connections and distribution packaging.
+
+
+## Package 5 — release qualification
+
+The CI WireGuard kernel lab now runs a real independent OpenVPN TLS fixture
+in the same gateway while exercising managed WireGuard reconnect, failure,
+disconnect and re-add. Both traffic paths must stay isolated when the other
+fails. The OpenVPN side uses the actual guard rules and real TLS, but is not a
+full import/controller test; the prior OpenVPN lifecycle lab remains required.
+Package jobs verify that all backend and measurement modules are shipped.
+See BETA-TESTING.md for actual provider, desktop, firewall and upgrade gates.

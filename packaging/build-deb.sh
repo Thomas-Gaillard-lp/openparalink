@@ -9,7 +9,7 @@ python3 packaging/stage-native.py "$stage"
 install -d -m 755 "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<'CONTROL'
 Package: openparalink
-Version: 2.7.2-1
+Version: 2.8.0-1
 Architecture: all
 Maintainer: Open ParaLink contributors
 Section: net
@@ -19,7 +19,7 @@ Recommends: gnome-keyring
 Suggests: wireguard-tools, firewalld, ufw, tcpdump
 Conflicts: vpn-applications
 Description: Open-source parallel VPN manager for Linux
- Run multiple independent OpenVPN tunnels and launch applications inside
+ Run independent OpenVPN and WireGuard tunnels and launch applications inside
  their respective guarded network namespaces. Development beta package.
 CONTROL
 cp packaging/native-preflight.sh "$stage/DEBIAN/preinst"
@@ -50,4 +50,4 @@ License: GPL-3.0-or-later
 COPY
 # Root ownership in the archive, even when building as a normal user.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795996800}
-dpkg-deb --root-owner-group --build "$stage" "$out/openparalink_2.7.2-1_all.deb"
+dpkg-deb --root-owner-group --build "$stage" "$out/openparalink_2.8.0-1_all.deb"

@@ -33,5 +33,5 @@ jobs:
         run: sudo bash tests/host-guard-lab.sh
       - name: Real OpenVPN TCP lifecycle and endpoint route fallback (local TLS only)
         run: sudo bash tests/openvpn-tcp-lab.sh
-      - name: Real native WireGuard namespace and firewall lab (local peers only)
+      - name: Real native WireGuard and mixed-backend isolation lab (local peers only)
         run: sudo bash tests/wireguard-lab.sh

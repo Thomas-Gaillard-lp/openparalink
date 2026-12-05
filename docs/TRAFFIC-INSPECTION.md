@@ -1,4 +1,4 @@
-# Traffic isolation and inspection — v2.7.2 candidate
+# Traffic isolation and inspection — v2.8.0 candidate
 
 ## Automatic background monitoring
 

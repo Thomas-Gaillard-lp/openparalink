@@ -1,3 +1,14 @@
+Open ParaLink v2.8.0 — beta candidate
+
+Current release guidance: README.md and docs/QUICKSTART.md. OpenVPN TCP/UDP
+and restricted single-peer IPv4 WireGuard profiles use the same location,
+connection, app launch, recovery, security and performance workflow. The
+optional wireguard-tools package and kernel support are required for WireGuard.
+OpenVPN credentials use the existing optional keyring; each WireGuard key is
+retained in a root-only profile file. Do not share these files. IPv6 is still
+disabled inside managed connections. See docs/BETA-TESTING.md for the pending
+mixed-backend desktop qualification. The material below is historical.
+
 Open ParaLink v2.5.4 — CROSS-DISTRIBUTION DEVELOPMENT RELEASE
 Development candidate: Fedora standalone installer; Debian/Ubuntu/Mint and Arch native packaging targets. See DISTRIBUTIONS.txt before installation.
 

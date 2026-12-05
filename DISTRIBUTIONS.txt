@@ -1,4 +1,4 @@
-Open ParaLink v2.7.2 — distribution qualification candidate
+Open ParaLink v2.8.0 — distribution qualification candidate
 
 The .run installer is still Fedora 44+ KDE only. Native packaging uses
 /usr/lib/openparalink and /usr/bin/openparalink, with existing /etc/vpn-apps
@@ -13,10 +13,10 @@ The DEB lists firewalld and UFW only as Suggests, not Depends. Existing firewall
 policies must remain intact. UFW/custom nftables/iptables are configuration
 targets, requiring pre-enabled IPv4 forwarding and exact transport permissions.
 Do not disable a firewall or set a broad forward-allow policy. See docs/FIREWALL.md.
-Review `apt -s install ./openparalink_2.7.2-1_all.deb` before installing. Package
+Review `apt -s install ./openparalink_2.8.0-1_all.deb` before installing. Package
 manager dependency installation can start services or propose firewall changes.
 Do not proceed if it would replace an existing firewall. Once approved:
-  sudo apt install ./openparalink_2.7.2-1_all.deb
+  sudo apt install ./openparalink_2.8.0-1_all.deb
   openparalink
   sudo apt remove openparalink
 The package keeps profiles even on removal. Do not delete the service account.
@@ -24,7 +24,7 @@ KDE uses KWallet when available; other desktops use Secret Service via
 secret-tool. If the keyring is unavailable, enter credentials manually.
 
 Fedora: the maintainer tested the native v2.5.2 RPM installation and runtime.
-The maintainer also validated v2.5.4 desktop lifecycle and v2.6.1 Fedora cleanup. v2.7.0 was exercised on Fedora for isolation, recovery and inspection; v2.7.2 requires fresh runtime qualification of the maintenance corrections. Build native RPM on
+The maintainer also validated v2.5.4 desktop lifecycle and v2.6.1 Fedora cleanup. v2.7.0 was exercised on Fedora for isolation, recovery and inspection; v2.7.2 was subsequently validated; v2.8.0 requires fresh mixed-backend runtime qualification. Build native RPM on
 Fedora with packaging/build-rpm.sh (rpm-build required). Review transactions.
 Existing native RPM users should quit the manager before upgrading; do not
 install the standalone .run over a package-managed installation.
@@ -58,3 +58,7 @@ actual dependency versions, kernel functionality and desktop qualification decid
 
 Optional inspection: tcpdump (Fedora / Debian / Ubuntu / Mint / Arch). No
 additional dependency or service is required for background counters.
+
+WireGuard requires optional wireguard-tools and a compatible kernel. It is not
+installed automatically by the standalone installer or required for OpenVPN.
+Install it from your distribution repositories only if you intend to use WireGuard.

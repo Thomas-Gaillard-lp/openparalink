@@ -168,3 +168,15 @@ remain valid and unexpected traffic is still reported. Resize Security across
 and full packet metadata remains accessible through selection/tooltips.
 Verify disconnect reclaims idle infrastructure and two concurrent VPNs remain
 independent. No routine reboot needed for a clean v2.7.1 upgrade.
+
+v2.8.0 candidate acceptance:
+- Packages 1–4 add backend/profile validation, real disposable WireGuard
+  namespace isolation, managed credentials/lifecycle and shared inspection.
+  Package 4's corrected live capture fixture passed CI per maintainer report.
+- Package 5 adds simultaneous real TLS OpenVPN and managed WireGuard in one
+  disposable gateway, mutual failure isolation and scoped resource cleanup.
+  The OpenVPN side uses real guard rules but not the full installed controller.
+- Versioned DEB/RPM/Arch/installer packaging and module inventories must pass
+  CI on the exact candidate commit. Verify actual clean install/upgrade,
+  keyring/profile retention and mixed real-provider desktop behavior before
+  declaring this release stable. See docs/BETA-TESTING.md.

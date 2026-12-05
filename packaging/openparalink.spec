@@ -1,6 +1,6 @@
 Name:           openparalink
 Conflicts:      vpn-applications
-Version:        2.7.2
+Version:        2.8.0
 Release:        1%{?dist}
 Summary:        Open-source parallel VPN manager for Linux
 License:        GPL-3.0-or-later
@@ -13,7 +13,7 @@ Requires:       nftables iproute iputils curl ca-certificates sudo util-linux sh
 Requires:       bash coreutils grep sed procps-ng
 Suggests:       firewalld tcpdump wireguard-tools
 %description
-Graphical management of multiple independent OpenVPN network namespaces.
+Graphical management of independent OpenVPN and WireGuard connections.
 Development beta; not affiliated with Proton.
 %prep
 %autosetup -n openparalink-v%{version}

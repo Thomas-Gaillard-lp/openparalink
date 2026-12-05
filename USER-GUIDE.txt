@@ -1,14 +1,14 @@
-OPEN PARALINK v2.3 — USER GUIDE
+OPEN PARALINK v2.8.0 — USER GUIDE
 
-Installation: conventional Fedora 44+ KDE, OpenVPN 2.7+. Close isolated apps,
+Installation: conventional Fedora 44+ KDE, OpenVPN 2.6+; optional wireguard-tools for WireGuard. Close isolated apps,
 disconnect all tunnels, quit manager and run the supplied graphical installer as
 your regular user. Approve Polkit. Profiles and credentials are preserved.
 See README.txt for details, migration, uninstall and source tests.
 
-1. Locations: import an IPv4 OpenVPN TCP or UDP .ovpn profile from your provider.
+1. Locations: import a compatible IPv4 OpenVPN .ovpn or single-peer WireGuard .conf profile from your provider.
    Import only trusted files; the importer accepts a restricted set of directives.
    Check the imported protocol, port and whether the profile is initialized.
-2. Overview: + Connection adds an independent tunnel. Pick profile and port.
+2. Overview: + Connection adds an independent tunnel. Pick profile (and port for OpenVPN).
    A port is the provider's destination port, not inbound port forwarding.
    Up to eight slots, subject to provider limits. Select a row for detailed status
    and uptime. Check IPs compares the selected tunnel against the direct connection.
@@ -21,7 +21,7 @@ See README.txt for details, migration, uninstall and source tests.
    blue = recovery pending; amber = unverified or incomplete disconnect; gray
    = no connection. Health is sampled, not instantaneous. Click a location to
    select it in the main window. The same states appear in the sidebar.
-5. Settings: General covers credentials/startup; Connection covers per-profile
+5. Settings: General covers OpenVPN credentials, WireGuard configuration and startup; Connection covers per-profile
    ports and selected effective port; Advanced covers optional tuning; Security
    covers recovery and explains mandatory isolation. Keep defaults if unsure.
 6. Diagnostics: choose a slot, including inactive history. Open VPN log,
@@ -29,7 +29,7 @@ See README.txt for details, migration, uninstall and source tests.
    data before sharing. The security inspection provides raw evidence only.
 7. Performance: select a slot and start a monitoring session. Independent slots
    can be monitored concurrently. Compare p95, loss and jitter as well as mean.
-   ICMP latency is not game or voice latency; a filtered probe is not proof of
+   WireGuard adds observed handshake age and transfer counters. ICMP latency is not game or voice latency; a filtered probe is not proof of
    application packet loss. Export CSV/JSON for your own analysis.
 8. Unexpected VPN loss: apps remain open in the guarded namespace and should
    lose connectivity until the same tunnel is restored. Use Reconnect selected

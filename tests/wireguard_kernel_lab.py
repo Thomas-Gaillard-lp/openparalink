@@ -8,6 +8,7 @@ import sys
 import time
 import tempfile
 from unittest.mock import patch
+from contextlib import contextmanager
 
 from vpn_apps_wireguard import parse
 from vpn_apps_wireguard_runtime import RuntimeFailure, command, session
@@ -71,6 +72,95 @@ with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as s:
     ns(r.transport, 'python3', '-c', raw)
     assert counter(r.table, 'opl_ingress', last=True) > before
     assert counter(r.table, 'opl_observe', last=True) == observed
+
+
+@contextmanager
+def mixed_openvpn():
+    """Real local TLS tunnel in slot 2, independent of managed WireGuard.
+
+    This fixture constructs the legacy veth/guards and runs foreground
+    OpenVPN children. It is not a full production controller/import test.
+    The enclosing disposable gateway has no Internet route.
+    """
+    from vpn_apps_instances import Instance
+    from vpn_apps_host_guard import install, remove, parameters, matches, exists, marker
+    from vpn_apps_guard import guard_matches
+    import pwd
+    i=Instance(2)
+    port=1194
+    uid=pwd.getpwnam('nobody').pw_uid
+    guard=parameters(2,ENDPOINT,'tcp',port)
+    assert not i.namespace().exists() and not exists('opl_host_2') and not marker(2).exists()
+    children=[]
+    created=False
+    with tempfile.TemporaryDirectory() as tmp:
+        base=Path(tmp)
+        def openssl(*args):
+            subprocess.run(['openssl',*args],cwd=base,check=True,capture_output=True,timeout=20)
+        def start(name,args):
+            log=base/(name+'.log')
+            child=subprocess.Popen(args+['--verb','3','--log',str(log)],
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            children.append(child)
+            deadline=time.monotonic()+25
+            while time.monotonic()<deadline:
+                if log.exists() and 'Initialization Sequence Completed' in log.read_text():
+                    assert child.poll() is None
+                    return child
+                if child.poll() is not None:break
+                time.sleep(.2)
+            raise AssertionError((name,'OpenVPN startup failed',log.read_text() if log.exists() else 'no log'))
+        try:
+            openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=OPL-Mixed-CA','-keyout','ca.key','-out','ca.crt')
+            for side,usage in (('server','serverAuth'),('client','clientAuth')):
+                openssl('req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=OPL-'+side,'-keyout',side+'.key','-out',side+'.csr')
+                (base/(side+'.ext')).write_text('basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage='+usage+'\n')
+                openssl('x509','-req','-in',side+'.csr','-CA','ca.crt','-CAkey','ca.key','-CAcreateserial','-days','1','-extfile',side+'.ext','-out',side+'.crt')
+            command('ip','netns','add',i.name)
+            created=True
+            command('ip','link','add',i.host,'type','veth','peer','name','vpn-peer')
+            command('ip','link','set','vpn-peer','netns',i.name)
+            command('ip','addr','add',i.host_ip+'/30','dev',i.host)
+            ip(i.name,'addr','add',i.peer_ip+'/30','dev','vpn-peer')
+            ns(i.name,'sysctl','-qw','net.ipv6.conf.all.disable_ipv6=1','net.ipv6.conf.default.disable_ipv6=1')
+            install(guard)
+            spec=f"""table inet vpn_guard {{
+ chain output {{
+  type filter hook output priority 0; policy drop;
+  oifname "lo" accept
+  oifname "tun0" accept
+  oifname "vpn-peer" ip daddr {ENDPOINT} tcp dport {port} meta skuid {{ 0, {uid} }} accept
+  counter drop
+ }}
+}}
+"""
+            ns(i.name,'nft','-f','-',data=spec)
+            assert guard_matches(ns(i.name,'nft','-n','list','chain','inet','vpn_guard','output'),ENDPOINT,'tcp',port,uid)
+            command('ip','link','set',i.host,'up')
+            ip(i.name,'link','set','vpn-peer','up')
+            ip(i.name,'link','set','lo','up')
+            ip(i.name,'route','replace','default','via',i.host_ip)
+            common=['--disable-dco','--ca',str(base/'ca.crt'),'--data-ciphers','AES-256-GCM']
+            def identity(side):
+                return ['--cert',str(base/(side+'.crt')),'--key',str(base/(side+'.key'))]
+            start('server',['ip','netns','exec',SERVER,'openvpn','--dev','tun1','--proto','tcp-server','--local',ENDPOINT,'--port',str(port),
+                '--server','10.78.0.0','255.255.255.0','--topology','subnet','--dh','none',*common,*identity('server')])
+            client=start('client',['ip','netns','exec',i.name,'openvpn','--client','--dev','tun0','--proto','tcp-client','--remote',ENDPOINT,str(port),
+                '--nobind','--remote-cert-tls','server','--redirect-gateway','def1',*common,*identity('client')])
+            ping(i.name,'10.78.0.1')
+            assert matches(guard) and counter('opl_host_2','opl_observe')>0
+            yield i,client,guard
+        finally:
+            for child in reversed(children):
+                if child.poll() is None:child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait()
+            if created:
+                command('ip','netns','del',i.name)
+                # Namespace deletion removes its veth; remove verifies absence.
+                remove(2)
+            assert not i.namespace().exists() and not exists('opl_host_2')
+
 
 
 def main():
@@ -209,9 +299,10 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             patch('vpn_apps_wireguard_managed.PERSIST',Path(tmp)), \
             patch('vpn_apps_wireguard_managed.profile_for',return_value=p), \
             patch('vpn_apps_wireguard_managed.shutil_which',return_value=None), \
-            patch('vpn_apps_wireguard_managed.finish_monitor'):
-        other='vpn-apps-2'
-        command('ip','netns','add',other)
+            patch('vpn_apps_wireguard_managed.finish_monitor'), \
+            mixed_openvpn() as (legacy,legacy_client,legacy_guard):
+        from vpn_apps_host_guard import matches
+        other=legacy.name
         original=Path('/run/netns',other).stat().st_ino
         resident=None
         try:
@@ -222,6 +313,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             assert slot_reserved(1) and session_data['technology']=='wireguard'
             assert verified(1,session_data)
             ping(i.name,'10.77.0.1')
+            ping(other,'10.78.0.1')
+            assert matches(legacy_guard)
             # Real managed measurement paths, not only the experimental lab.
             import vpn_apps_performance as performance
             from vpn_apps_measurements import session_token, verified as measurements_verified
@@ -324,6 +417,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             assert not verified(1)
             assert not measurements_verified(session_token(1))
             ping(i.name,'10.77.0.1',False)
+            ping(other,'10.78.0.1')
+            assert matches(legacy_guard)
             disconnect(1)
             assert resident.wait(timeout=5)!=0
             assert not slot_reserved(1)
@@ -333,6 +428,20 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             assert not (Path(tmp)/(i.name+'-owned')).exists()
             assert Path('/run/netns',other).stat().st_ino==original
             clean()
+            ping(other,'10.78.0.1')
+            assert matches(legacy_guard)
+            # Reverse the failure: stop the independent OpenVPN child while
+            # WireGuard is active again. Its peer and guards must stay intact.
+            connect(1,'Lab',PORT,'start-new',65534)
+            legacy_client.terminate()
+            legacy_client.wait(timeout=10)
+            ping(other,'10.78.0.1',False)
+            assert matches(legacy_guard)
+            assert verified(1,session_report(1))
+            ping(i.name,'10.77.0.1')
+            disconnect(1)
+            clean()
+            print('Real mixed OpenVPN/WireGuard isolation in both failure directions verified',flush=True)
             print('Managed connect, same-slot reconnect, guard failure and disconnect verified',flush=True)
         finally:
             if resident is not None and resident.poll() is None:
@@ -340,7 +449,6 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 resident.wait(timeout=5)
             if slot_reserved(1):
                 disconnect(1,close=False)
-            command('ip','netns','del',other)
     print('WireGuard kernel lab completed', flush=True)
 
 

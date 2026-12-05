@@ -1,3 +1,11 @@
+## v2.8.0 — beta candidate
+
+- Native WireGuard single-peer IPv4 profiles alongside OpenVPN TCP/UDP; automatic profile detection, independent guarded slots and a common application launch workflow.
+- WireGuard configuration and private keys are retained in root-only files; OpenVPN credentials continue using the system keyring when requested. No provider API or automatic key exchange is included.
+- Independent WireGuard application and transport namespaces, fixed UDP endpoint, fail-closed guards, bounded same-location recovery, scoped cleanup and no IPv6 fallback.
+- Shared performance measurements, key-free handshake/transfer counters, diagnostics and bounded immediate-mode live packet inspection.
+- Native package and standalone installer updates; real local mixed-backend kernel qualification and explicit desktop acceptance checklist. Real-provider and distro runtime qualification is pending.
+
 ## v2.7.2 — maintenance candidate
 
 - Count narrowly constrained same-veth MLDv2 reports with unspecified IPv6 source and Duplicate Address Detection Neighbor Solicitations as local control; retain exact legacy v2.7.1 guard compatibility. No enforcement changes.

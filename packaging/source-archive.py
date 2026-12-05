@@ -11,7 +11,7 @@ from pathlib import Path
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = 'openparalink-v2.7.2'
+PREFIX = 'openparalink-v2.8.0'
 ROOT_FILES = {'LICENSE', '.gitignore', 'vpn-appsctl', 'vpn-apps-firewall',
               'vpn-apps-locations', 'vpn-apps-monitor', 'openparalink.svg',
               'manager.py', 'askpass.py', 'install.sh', 'install-root.sh',
